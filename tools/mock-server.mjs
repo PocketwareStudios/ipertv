@@ -47,7 +47,8 @@ function guide() {
 }
 
 const playlist = () =>
-	[`#EXTM3U x-tvg-url="${base}/guide.xml.gz"`]
+	// As big public playlists do: more guides than anyone needs. The channels' ids end in ".tv".
+	[`#EXTM3U x-tvg-url="${['ALL_SOURCES1', 'CA1', 'DE1', 'FR1', 'TV1', 'UK1', 'US1'].map((n) => `${base}/guides/epg_${n}.xml.gz`).join(', ')}"`]
 		.concat(channels.flatMap((c) => [
 			`#EXTINF:-1 tvg-id="ch${c.n}.tv" tvg-logo="${base}/media/poster.png" group-title="${c.group}",${c.name}`,
 			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : `${base}/media/live.m3u8?c=${c.n}`
@@ -102,7 +103,7 @@ createServer((request, response) => {
 	console.log(request.method, pathname, searchParams.get('action') ?? '');
 	if (pathname === '/ready') return response.end('ok');
 	if (pathname === '/playlist.m3u') return response.end(playlist());
-	if (pathname === '/guide.xml.gz' || pathname === '/xmltv.php') return response.end(guide());
+	if (pathname === '/guides/epg_TV1.xml.gz' || pathname === '/xmltv.php') return response.end(guide());
 	if (pathname === '/player_api.php') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(xtream(searchParams)));
 	if (pathname === '/raw' || /^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(request, response);
 	if (pathname === '/live/demo/demo/2.m3u8') return response.writeHead(404).end();

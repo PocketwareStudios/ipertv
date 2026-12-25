@@ -56,6 +56,7 @@ const steps = (server: string): [string, () => Promise<void>][] => [
 		await shows('Page 1 of 24');
 		expect(app.catalog?.live.length === 1200, 'not every channel was read');
 		await shows('"On now & more 1"'); // from the zipped XMLTV guide
+		expect(app.catalog?.epgUrls.length === 1, 'more guides than needed'); // of the 7 it declares
 		await shows('loaded 120×180'); // logos
 	}],
 	['3-search', async () => {

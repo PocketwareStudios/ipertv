@@ -37,6 +37,7 @@ export interface Catalog {
 	live: Item[];
 	movies: Item[];
 	series: Item[];
+	/** The guides to load: not always all those the playlist declares (guides.ts). */
 	epgUrls: string[];
 	fetchedAt: number;
 }

@@ -1,3 +1,4 @@
+import { chooseGuides, countriesOf } from './guides.ts';
 import type { Catalog, Item } from './types.ts';
 
 const ATTRIBUTE = /([\w-]+)=(?:"([^"]*)"|'([^']*)')/g;
@@ -40,6 +41,7 @@ export function parseM3U(text: string): Catalog {
 	const live: Item[] = [];
 	const movies: Item[] = [];
 	const epgUrls = new Set<string>();
+	const countries = new Map<string, number>();
 	const seen = new Map<string, number>();
 	let next: Partial<Item> | null = null;
 	let isPlaylist = false;
@@ -57,6 +59,7 @@ export function parseM3U(text: string): Catalog {
 		} else if (line.startsWith('#EXTINF')) {
 			isPlaylist = true;
 			const { attrs, end } = attributes(line);
+			for (const c of countriesOf(attrs['tvg-country'], attrs['tvg-id'])) countries.set(c, (countries.get(c) ?? 0) + 1);
 			const comma = line.indexOf(',', end);
 			const name = comma === -1 ? '' : line.slice(comma + 1).trim();
 			next = {
@@ -93,5 +96,5 @@ export function parseM3U(text: string): Catalog {
 		}
 	}
 	if (!isPlaylist) throw new Error('This is not an M3U playlist.');
-	return { live, movies, series: [], epgUrls: [...epgUrls], fetchedAt: Date.now() };
+	return { live, movies, series: [], epgUrls: chooseGuides([...epgUrls], countries), fetchedAt: Date.now() };
 }

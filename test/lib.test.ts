@@ -4,6 +4,7 @@ import { parseM3U, splitHeaders } from '../src/lib/m3u.ts';
 import { attempts, candidates, externalUrl, resumeAt } from '../src/lib/playback.ts';
 import { decodeBase64, serverUrl, toDetails, toItems, utf8 } from '../src/lib/xtream.ts';
 import { duration, shorten } from '../src/lib/format.ts';
+import { chooseGuides, countriesOf } from '../src/lib/guides.ts';
 import type { Item, Source } from '../src/lib/types.ts';
 
 test('m3u: attributes, commas, groups, options and guide', () => {
@@ -34,6 +35,20 @@ test('m3u: attributes, commas, groups, options and guide', () => {
 	assert.equal(live[2].group, 'Ungrouped');
 	assert.equal(new Set(live.map((c) => c.id)).size, 3);
 	assert.deepEqual([movies[0].name, movies[0].kind], ['A film', 'movie']);
+});
+
+test('guides: at most five, for the countries of the channels', () => {
+	const at = (...names: string[]) => names.map((n) => `http://gz.example.ca/epg/epg_ripper_${n}.xml.gz`);
+	const count = (o: Record<string, number>) => new Map(Object.entries(o));
+	const many = at('AL1', 'ALL_SOURCES1', 'RAKUTEN_FR1', 'CA1', 'DE1', 'FR1', 'UK1', 'US1', 'US_LOCALS2');
+	assert.deepEqual(chooseGuides(at('DE1', 'ALL1'), count({ ca: 3 })), at('DE1', 'ALL1'));
+	assert.deepEqual(chooseGuides(many, count({ ca: 3 })), at('CA1'));
+	assert.deepEqual(chooseGuides(many, count({ uk: 1, fr: 9 })), at('FR1', 'UK1', 'RAKUTEN_FR1'));
+	assert.deepEqual(chooseGuides(many, count({ us: 5, ca: 4, fr: 3, uk: 2, de: 1, al: 1 })), at('US1', 'CA1', 'FR1', 'UK1', 'DE1'));
+	assert.deepEqual(chooseGuides(many, count({})), at('AL1', 'RAKUTEN_FR1', 'CA1', 'DE1', 'FR1'));
+	assert.deepEqual(countriesOf(undefined, 'CBCTDT.ca@SD'), ['ca']);
+	assert.deepEqual(countriesOf('GB;FR', 'x.us'), ['uk', 'fr']);
+	assert.deepEqual(countriesOf('', 'no-country'), []);
 });
 
 test('m3u: rejects something else, keeps odd header values', () => {

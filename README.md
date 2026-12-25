@@ -25,6 +25,7 @@ node tools/mock-server.mjs        # a provider to try by hand: see the top of th
 
 - Sources: M3U link, M3U file, Xtream Codes; several at once, with a saved copy for a fast start or when offline.
 - Live TV: groups, search, logos, what's on now, the channel's schedule (XMLTV, plain or gzip; Xtream's short guide).
+  When a playlist declares more than five guides, those of its channels' countries are used.
 - Movies and series (Xtream): posters, details, seasons, resume, next episode.
 - Plays HLS, MP4, MPEG-TS, MKV and most other formats, with a choice of audio and subtitle tracks.
 - Favorites and history across sources, full screen, light and dark.
