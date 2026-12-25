@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" alt="" width="128" height="128">
+
 # IPerTV
 
 A native macOS IPTV player: Svelte 5 components drawn as AppKit views by
@@ -50,6 +52,7 @@ say that the app uses VLCKit and where its source is, and let people replace the
 
 | Path | What |
 | --- | --- |
+| `docs/icon.svg` | The icon; `tools/make-icon.sh` turns it into `macos/AppIcon.icns` |
 | `src/lib/` | Playlist and Xtream parsing (no UI, unit tested), and `app.svelte.ts`, the app's state |
 | `src/views/` | The screens |
 | `src/selftest.ts` | The end-to-end test |

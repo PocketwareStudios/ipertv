@@ -23,7 +23,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp macos/Info.plist "$APP/Contents/"
 cp "$(swift build --package-path macos -c release --show-bin-path)/IPerTV" "$APP/Contents/MacOS/"
-cp dist/app.js macos/vendor/VLCKit-LICENSE.txt "$APP/Contents/Resources/"
+cp dist/app.js macos/AppIcon.icns macos/vendor/VLCKit-LICENSE.txt "$APP/Contents/Resources/"
 cp -R macos/vendor/VLCKit.xcframework/*/VLCKit.framework "$APP/Contents/Frameworks/"
 codesign --force --sign - "$APP" 2>/dev/null
 
