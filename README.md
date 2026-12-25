@@ -59,3 +59,7 @@ say that the app uses VLCKit and where its source is, and let people replace the
 | `macos/Sources/IperTV/RowClicks.swift` | Makes whole rows clickable (svelte-appkit only gives clicks to buttons) |
 
 Passwords are stored in those JSON files, readable only by your user account, not in the Keychain.
+
+## License
+
+MIT, see [LICENSE](LICENSE). VLCKit, which the build downloads, is under the LGPL 2.1 (see [Two players](#two-players)).
