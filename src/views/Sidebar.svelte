@@ -27,7 +27,7 @@
 </script>
 
 <box width={170} padding={12} gap={6} background={color.sidebar}>
-	<text size={18} weight="bold">IperTV</text>
+	<text size={18} weight="bold">IPerTV</text>
 	{#if app.sources.length}
 		<select options={names} value={names[app.sources.findIndex((s) => s.id === app.activeId)]} onchange={(e) => openSource(e.currentTarget.value)}></select>
 	{/if}

@@ -99,6 +99,6 @@
 				{/if}
 			</box>
 		{/each}
-		<text size={12} color="secondary">IperTV is a player: it comes with no channels. Use sources you have the right to watch.</text>
+		<text size={12} color="secondary">IPerTV is a player: it comes with no channels. Use sources you have the right to watch.</text>
 	</scroll>
 </box>

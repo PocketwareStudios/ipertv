@@ -1,7 +1,7 @@
 import AppKit
 import SvelteAppKit
 
-/// IperTV: a window whose content is the Svelte bundle (dist/app.js, copied into the app by run.sh).
+/// IPerTV: a window whose content is the Svelte bundle (dist/app.js, copied into the app by run.sh).
 /// `--self-test <dir>` drives the app (src/selftest.ts), writes snapshots to <dir> and quits.
 final class AppDelegate: NSObject, NSApplicationDelegate {
 	private var window: NSWindow!
@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 			contentRect: NSRect(x: 0, y: 0, width: 1240, height: 780),
 			styleMask: [.titled, .closable, .miniaturizable, .resizable],
 			backing: .buffered, defer: false)
-		window.title = "IperTV"
+		window.title = "IPerTV"
 		window.contentMinSize = NSSize(width: 1040, height: 600)
 		window.center()
 		if testDir == nil { window.setFrameAutosaveName("main") }
@@ -57,11 +57,11 @@ func mainMenu() -> NSMenu {
 		item.keyEquivalentModifierMask = modifiers
 		return item
 	}
-	menu("IperTV", [
-		item("About IperTV", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+	menu("IPerTV", [
+		item("About IPerTV", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
 		.separator(),
-		item("Hide IperTV", #selector(NSApplication.hide(_:)), "h"),
-		item("Quit IperTV", #selector(NSApplication.terminate(_:)), "q")
+		item("Hide IPerTV", #selector(NSApplication.hide(_:)), "h"),
+		item("Quit IPerTV", #selector(NSApplication.terminate(_:)), "q")
 	])
 	menu("Edit", [
 		item("Undo", Selector(("undo:")), "z"),

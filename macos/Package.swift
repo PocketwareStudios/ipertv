@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-	name: "IperTV",
+	name: "IPerTV",
 	platforms: [.macOS(.v14)],
 	dependencies: [
 		.package(path: "../../svelte-appkit")
@@ -12,7 +12,7 @@ let package = Package(
 		// VLC's engine, put there by tools/fetch-vlckit.sh.
 		.binaryTarget(name: "VLCKit", path: "vendor/VLCKit.xcframework"),
 		.executableTarget(
-			name: "IperTV",
+			name: "IPerTV",
 			dependencies: ["CZlib", "VLCKit", .product(name: "SvelteAppKit", package: "svelte-appkit")],
 			swiftSettings: [.swiftLanguageMode(.v5)]
 		)

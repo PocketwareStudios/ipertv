@@ -1,11 +1,11 @@
-# IperTV
+# IPerTV
 
 A native macOS IPTV player: Svelte 5 components drawn as AppKit views by
 [svelte-appkit](https://github.com/PocketwareStudios/svelte-appkit), with no web view and no Electron.
 It is an independent rewrite modelled on the features of [IPTVnator](https://github.com/4gray/iptvnator); it shares no
 code with it and isn't affiliated with it.
 
-IperTV is a player: it comes with no channels.
+IPerTV is a player: it comes with no channels.
 
 ## Run it
 
@@ -13,7 +13,7 @@ Needs macOS 14+, Xcode, Node 22, pnpm, and a checkout of `svelte-appkit` next to
 VLC's engine from VideoLAN (88 MB).
 
 ```sh
-./run.sh                          # build build/IperTV.app and open it
+./run.sh                          # build build/IPerTV.app and open it
 ./run.sh --self-test /tmp/check   # drive the app against a mock provider (needs ffmpeg), save snapshots
 pnpm check && pnpm test           # types, unit tests
 node tools/mock-server.mjs        # a provider to try by hand: see the top of the file
@@ -44,7 +44,7 @@ for the streams Apple's player opens without being able to play them fully. `src
 VLC's engine is [VLCKit](https://code.videolan.org/videolan/VLCKit), under the LGPL 2.1. `tools/fetch-vlckit.sh` pins its
 version and checksum. If you give the app to others, the licence asks you to include its text (run.sh puts it in the app),
 say that the app uses VLCKit and where its source is, and let people replace the framework
-(`IperTV.app/Contents/Frameworks/VLCKit.framework`) with their own build.
+(`IPerTV.app/Contents/Frameworks/VLCKit.framework`) with their own build.
 
 ## How it's made
 
@@ -53,10 +53,10 @@ say that the app uses VLCKit and where its source is, and let people replace the
 | `src/lib/` | Playlist and Xtream parsing (no UI, unit tested), and `app.svelte.ts`, the app's state |
 | `src/views/` | The screens |
 | `src/selftest.ts` | The end-to-end test |
-| `macos/Sources/IperTV/PlayerModule.swift` | The player, placed over the `<img alt="Video player">` in `Pane.svelte`; `SystemEngine.swift` is Apple's, `VLCEngine.swift` VLC's |
-| `macos/Sources/IperTV/GuideModule.swift` | Downloads and reads XMLTV off the main thread |
-| `macos/Sources/IperTV/StorageModule.swift` | JSON files in `~/Library/Application Support/com.pocketwarestudios.ipertv` |
-| `macos/Sources/IperTV/RowClicks.swift` | Makes whole rows clickable (svelte-appkit only gives clicks to buttons) |
+| `macos/Sources/IPerTV/PlayerModule.swift` | The player, placed over the `<img alt="Video player">` in `Pane.svelte`; `SystemEngine.swift` is Apple's, `VLCEngine.swift` VLC's |
+| `macos/Sources/IPerTV/GuideModule.swift` | Downloads and reads XMLTV off the main thread |
+| `macos/Sources/IPerTV/StorageModule.swift` | JSON files in `~/Library/Application Support/com.pocketwarestudios.ipertv` |
+| `macos/Sources/IPerTV/RowClicks.swift` | Makes whole rows clickable (svelte-appkit only gives clicks to buttons) |
 
 Passwords are stored in those JSON files, readable only by your user account, not in the Keychain.
 

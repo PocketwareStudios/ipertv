@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Svelte bundle and the native app into build/IperTV.app, then opens it.
+# Builds the Svelte bundle and the native app into build/IPerTV.app, then opens it.
 #   ./run.sh                    build and open
 #   ./run.sh --build            build only
 #   ./run.sh --self-test <dir>  drive the app against tools/mock-server.mjs, write snapshots to <dir>
@@ -18,11 +18,11 @@ JS=$!
 swift build -q --package-path macos -c release
 wait $JS
 
-APP=build/IperTV.app
+APP=build/IPerTV.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp macos/Info.plist "$APP/Contents/"
-cp "$(swift build --package-path macos -c release --show-bin-path)/IperTV" "$APP/Contents/MacOS/"
+cp "$(swift build --package-path macos -c release --show-bin-path)/IPerTV" "$APP/Contents/MacOS/"
 cp dist/app.js macos/vendor/VLCKit-LICENSE.txt "$APP/Contents/Resources/"
 cp -R macos/vendor/VLCKit.xcframework/*/VLCKit.framework "$APP/Contents/Frameworks/"
 codesign --force --sign - "$APP" 2>/dev/null
@@ -41,9 +41,9 @@ case "$1" in
 	trap 'kill $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true; rm -rf "$IPERTV_DATA_DIR"' EXIT
 	for _ in $(seq 50); do curl -sf "http://127.0.0.1:$PORT/ready" >/dev/null && break; sleep 0.2; done
 	export SELFTEST_SERVER="http://127.0.0.1:$PORT"
-	"$APP/Contents/MacOS/IperTV" --self-test "$DIR"
+	"$APP/Contents/MacOS/IPerTV" --self-test "$DIR"
 	# Again, on the data the first run saved.
-	"$APP/Contents/MacOS/IperTV" --self-test "$DIR"
+	"$APP/Contents/MacOS/IPerTV" --self-test "$DIR"
 	;;
 *) open "$APP" ;;
 esac

@@ -1,4 +1,4 @@
-// The app's own native modules (macos/Sources/IperTV).
+// The app's own native modules (macos/Sources/IPerTV).
 import { callNative, onNativeEvent } from 'svelte-appkit/modules';
 import type { Engine } from './playback.ts';
 import type { Item, Programme } from './types.ts';

@@ -163,12 +163,12 @@ const steps = (server: string): [string, () => Promise<void>][] => [
 	}],
 	['11-full-screen', async () => {
 		await click('Full screen');
-		await until('only the video', () => !tree().includes('"IperTV"'));
+		await until('only the video', () => !tree().includes('"IPerTV"'));
 		await sleep(1500); // macOS's animation
 		await plays('vlc');
 		drive('snapshot', '11-full-screen-on');
 		await callNative('player', 'setFullScreen', false); // as with Esc: the page only hears about it
-		await until('the window again', () => !app.fullScreen && tree().includes('"IperTV"'));
+		await until('the window again', () => !app.fullScreen && tree().includes('"IPerTV"'));
 		await sleep(700);
 		await plays('vlc');
 	}],
