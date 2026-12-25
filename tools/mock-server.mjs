@@ -1,0 +1,114 @@
+// A stand-in IPTV provider for the self-test and for trying the app by hand (needs ffmpeg):
+//   node tools/mock-server.mjs [port] [media folder]
+// Playlist: http://127.0.0.1:8791/playlist.m3u    Xtream Codes: http://127.0.0.1:8791, demo / demo
+import { execFileSync } from 'node:child_process';
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+const port = Number(process.argv[2] ?? 8791);
+const media = process.argv[3] ?? join(tmpdir(), 'ipertv-mock');
+const base = `http://127.0.0.1:${port}`;
+
+mkdirSync(media, { recursive: true });
+const ffmpeg = (...args) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { cwd: media, stdio: 'inherit' });
+// The files are kept from one run to the next: each is made when it's missing.
+const missing = (name) => !existsSync(join(media, name));
+if (missing('movie.mp4'))
+	ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=90', '-f', 'lavfi', '-i', 'sine=f=440:d=90',
+		'-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', 'movie.mp4');
+if (missing('live.m3u8')) ffmpeg('-i', 'movie.mp4', '-c', 'copy', '-f', 'hls', '-hls_time', '4', '-hls_list_size', '0', '-hls_segment_filename', 'seg%03d.ts', 'live.m3u8');
+if (missing('raw.ts')) ffmpeg('-i', 'movie.mp4', '-c', 'copy', '-f', 'mpegts', 'raw.ts');
+if (missing('movie.mkv')) {
+	writeFileSync(join(media, 'subtitles.srt'), '1\n00:00:00,000 --> 00:01:30,000\nA subtitle\n');
+	ffmpeg('-i', 'movie.mp4', '-i', 'subtitles.srt', '-map', '0:v', '-map', '0:a', '-map', '0:a', '-map', '1', '-c', 'copy', '-c:s', 'srt',
+		'-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fra', '-disposition:s:0', '0', 'movie.mkv');
+}
+if (missing('poster.png')) ffmpeg('-f', 'lavfi', '-i', 'color=c=0x3366cc:s=120x180', '-frames:v', '1', 'poster.png');
+
+const CHANNELS = 1200;
+const GROUPS = ['News', 'Sport', 'Films'];
+const channels = Array.from({ length: CHANNELS }, (_, i) => ({ n: i + 1, name: i === 1 ? 'Broken' : i === 2 ? 'Raw TS' : `Channel ${i + 1}`, group: GROUPS[i % 3] }));
+
+function guide() {
+	const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
+	const hour = Math.floor(Date.now() / 3600e3) * 3600e3;
+	let xml = '<?xml version="1.0" encoding="UTF-8"?><tv>';
+	for (const c of channels.slice(0, 60)) xml += `<channel id="Ch${c.n}.tv"><display-name>${c.name}</display-name></channel>`;
+	for (const c of channels.slice(0, 60)) {
+		for (let h = -2; h < 20; h++) {
+			xml += `<programme start="${stamp(hour + h * 3600e3)}" stop="${stamp(hour + (h + 1) * 3600e3)}" channel="Ch${c.n}.tv">` +
+				`<title>${h === 0 ? 'On now' : `Show ${h}`} &amp; more ${c.n}</title><desc>About this show.</desc></programme>`;
+		}
+	}
+	return gzipSync(xml + '</tv>');
+}
+
+const playlist = () =>
+	[`#EXTM3U x-tvg-url="${base}/guide.xml.gz"`]
+		.concat(channels.flatMap((c) => [
+			`#EXTINF:-1 tvg-id="ch${c.n}.tv" tvg-logo="${base}/media/poster.png" group-title="${c.group}",${c.name}`,
+			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : `${base}/media/live.m3u8?c=${c.n}`
+		])).join('\n');
+
+function xtream(query) {
+	if (query.get('username') !== 'demo' || query.get('password') !== 'demo') return { user_info: { auth: 0 } };
+	switch (query.get('action')) {
+		case null: return { user_info: { auth: 1, status: 'Active' }, server_info: {} };
+		case 'get_live_categories': return [{ category_id: '1', category_name: 'Xtream News' }];
+		case 'get_live_streams': return [{ stream_id: 1, name: 'Xtream One', category_id: '1', stream_icon: null, epg_channel_id: 'ch1.tv' }, { stream_id: 2, name: 'Xtream TS only', category_id: '1' }];
+		case 'get_vod_categories': return [{ category_id: '5', category_name: 'Drama' }];
+		case 'get_vod_streams':
+			return Array.from({ length: 60 }, (_, i) => ({ stream_id: 100 + i, name: `Movie ${i + 1}`, category_id: 5, rating: '7.5', container_extension: i === 1 ? 'mkv' : 'mp4', stream_icon: `${base}/media/poster.png` }));
+		case 'get_vod_info': return { info: { plot: 'A film about testing.', genre: 'Drama', releasedate: '2024-05-01', duration: '00:01:30' } };
+		case 'get_series_categories': return [{ category_id: '9', category_name: 'Shows' }];
+		case 'get_series': return [{ series_id: 7, name: 'The Show', category_id: '9', cover: `${base}/media/poster.png`, rating: 8 }];
+		case 'get_series_info':
+			return { info: { plot: 'A show about testing.' }, episodes: { 1: [1, 2].map((n) => ({ id: `${200 + n}`, episode_num: n, title: `Part ${n}`, season: 1, container_extension: 'mp4', info: [] })) } };
+		default: return [];
+	}
+}
+
+function sendFile(request, response, name) {
+	const file = join(media, basename(name));
+	if (!existsSync(file)) return response.writeHead(404).end();
+	const size = statSync(file).size;
+	const type = { m3u8: 'application/vnd.apple.mpegurl', ts: 'video/mp2t', mp4: 'video/mp4', mkv: 'video/x-matroska', png: 'image/png' }[file.split('.').pop()];
+	const range = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? '');
+	const start = range ? Number(range[1]) : 0;
+	if (start >= size) return response.writeHead(416, { 'Content-Range': `bytes */${size}` }).end();
+	const end = range?.[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+	response.writeHead(range ? 206 : 200, {
+		'Content-Type': type, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes',
+		...(range && { 'Content-Range': `bytes ${start}-${end}/${size}` })
+	});
+	if (request.method === 'HEAD') return response.end();
+	createReadStream(file, { start, end }).on('error', () => response.destroy()).pipe(response);
+}
+
+/** A live MPEG-TS stream: no length, no seeking. Counts the open ones: an account often allows a single one. */
+let open = 0;
+function sendLive(request, response) {
+	if (++open > 1) console.log(`TOO MANY STREAMS: ${open}`);
+	response.on('close', () => open--);
+	response.writeHead(200, { 'Content-Type': 'video/mp2t' });
+	createReadStream(join(media, 'raw.ts')).on('error', () => response.destroy()).pipe(response);
+}
+
+createServer((request, response) => {
+	const { pathname, searchParams } = new URL(request.url, base);
+	console.log(request.method, pathname, searchParams.get('action') ?? '');
+	if (pathname === '/ready') return response.end('ok');
+	if (pathname === '/playlist.m3u') return response.end(playlist());
+	if (pathname === '/guide.xml.gz' || pathname === '/xmltv.php') return response.end(guide());
+	if (pathname === '/player_api.php') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(xtream(searchParams)));
+	if (pathname === '/raw' || /^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(request, response);
+	if (pathname === '/live/demo/demo/2.m3u8') return response.writeHead(404).end();
+	if (/^\/live\/demo\/demo\/\d+\.m3u8$/.test(pathname)) return response.writeHead(302, { Location: '/media/live.m3u8' }).end();
+	if (pathname === '/movie/demo/demo/101.mkv') return sendFile(request, response, 'movie.mkv');
+	if (/^\/(movie|series)\/demo\/demo\/\d+\.mp4$/.test(pathname)) return sendFile(request, response, 'movie.mp4');
+	if (pathname.startsWith('/media/')) return sendFile(request, response, pathname);
+	response.writeHead(404).end();
+}).listen(port, '127.0.0.1', () => console.log(`mock provider on ${base}`));

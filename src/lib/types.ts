@@ -1,0 +1,66 @@
+export type SourceKind = 'm3u-url' | 'm3u-file' | 'xtream';
+
+export interface Source {
+	id: string;
+	kind: SourceKind;
+	name: string;
+	/** Playlist URL, or the Xtream server's address. Empty for a file. */
+	url: string;
+	username?: string;
+	password?: string;
+	userAgent?: string;
+	/** An XMLTV guide to use instead of the one the source declares. */
+	epgUrl?: string;
+}
+
+export type ItemKind = 'live' | 'movie' | 'series' | 'episode';
+
+/** Anything in a catalog. Xtream items have a `streamId` and get their URL (which holds the password) when played. */
+export interface Item {
+	id: string;
+	kind: ItemKind;
+	name: string;
+	group: string;
+	logo?: string;
+	url?: string;
+	streamId?: string;
+	/** File extension of an Xtream movie or episode. */
+	ext?: string;
+	/** Channel id in the XMLTV guide. */
+	epgId?: string;
+	userAgent?: string;
+	referrer?: string;
+	rating?: string;
+}
+
+export interface Catalog {
+	live: Item[];
+	movies: Item[];
+	series: Item[];
+	epgUrls: string[];
+	fetchedAt: number;
+}
+
+export interface Programme {
+	/** Milliseconds since 1970. */
+	start: number;
+	stop: number;
+	title: string;
+	desc?: string;
+}
+
+/** A favorite or a history entry: a copy of the item, so it shows without loading its source. */
+export interface Saved {
+	sourceId: string;
+	item: Item;
+	at: number;
+	/** Seconds; movies and episodes only. */
+	position?: number;
+	duration?: number;
+}
+
+export interface Details {
+	plot?: string;
+	facts: string[];
+	seasons: { name: string; episodes: Item[] }[];
+}

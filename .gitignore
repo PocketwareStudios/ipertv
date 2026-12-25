@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.build/
+.swiftpm/
+build/
+.DS_Store
+macos/vendor/
