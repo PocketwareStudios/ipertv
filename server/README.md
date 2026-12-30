@@ -1,7 +1,12 @@
 # IPerTV server
 
-Runs on a Linux computer next to the TV, or anywhere in the house. It holds the one connection to your provider; phones,
-tablets, computers and the TV open its page in a browser to choose a channel and watch. Everyone sees the same channel.
+Runs on a Linux computer next to the TV, or anywhere in the house. It holds the connections to your provider;
+phones, tablets, computers and the TV open its page in a browser to choose a channel and watch.
+
+Each device has its own channel, as far as your plan allows: every channel that plays takes one connection, and devices
+on the same channel share it. **Sources** has the number of channels at once for each source. An Xtream login usually
+tells it; otherwise it's one until you change it. When all are taken, the page asks which one to change. While the TV
+app is open, a phone can also choose for the TV.
 
 ## Install
 
@@ -21,7 +26,8 @@ again: `node ~/.local/share/ipertv-server/server.mjs address`. The log: `journal
   `server/deploy.sh user@host --tv` opens it there by itself, now and each time that user's desktop starts (needs Chrome
   or Chromium, and automatic login to work without a keyboard). To stop that, on that computer:
   `systemctl --user disable --now ipertv-tv`.
-- **TV with an app such as VLC:** the address with `live.m3u8` at the end.
+- **TV with an app such as VLC:** the address with `live.m3u8` at the end. It gets the channel of the TV app, or else one
+  that plays on another device.
 - **iPhone:** in Safari, Share → Add to Home Screen makes it look like an app. AirPlay works from the player.
 
 ## How it works
@@ -30,8 +36,9 @@ ffmpeg opens the stream and cuts it into HLS segments, which the server keeps in
 untouched. Anything else (HEVC, MPEG-2…) is converted, at most to 1080p, with the graphics chip when ffmpeg can use it
 (VAAPI, NVENC, V4L2), else with the processor. The sound becomes stereo AAC. Subtitles aren't shown.
 
-The next channel is only opened once the connection to the one before is closed. When nobody has watched for two
-minutes, the stream is stopped, so the membership can be used elsewhere.
+A device's next channel is only opened once the connection to the one before is closed. When nobody has watched a stream
+for two minutes, it's stopped, so the membership can be used elsewhere. Channels that have to be converted take most of
+the work: a small computer can do one or two at a time.
 
 Settings go in `~/.config/ipertv.env`: `IPERTV_PORT` (8787), `IPERTV_IDLE_SECONDS` (120), `IPERTV_FFMPEG`.
 

@@ -15,8 +15,13 @@
 	const active = $derived(house.state?.status === 'starting' || house.state?.status === 'playing');
 	const playing = $derived(house.state?.playing?.id);
 	/** Always there when there's no picture to look at. */
-	const open = $derived(asked || !active);
+	const open = $derived(asked || !active || !!house.busy);
 
+	// The list opens on the channel that plays, and stays where it was as long as that's the same.
+	$effect(() => {
+		void playing;
+		last = null;
+	});
 	// A new channel, chosen here or on a phone, gets the whole screen.
 	$effect(() => {
 		void [playing, active, house.picked];
@@ -27,11 +32,15 @@
 		void tick().then(() => (last?.isConnected ? last.focus() : focusFirst(menu)));
 	});
 
+	function close() {
+		asked = false;
+		house.busy = null;
+	}
 	let menuTimer: ReturnType<typeof setTimeout>;
 	let pointerTimer: ReturnType<typeof setTimeout>;
 	function used() {
 		clearTimeout(menuTimer);
-		menuTimer = setTimeout(() => (asked = false), 30_000);
+		menuTimer = setTimeout(close, 30_000);
 	}
 	function moved() {
 		used();
@@ -52,8 +61,9 @@
 			asked = true;
 		} else if (leave) {
 			event.preventDefault();
-			if (back()) void tick().then(() => focusFirst(menu));
-			else asked = false;
+			if (house.busy) house.busy = null;
+			else if (back()) void tick().then(() => focusFirst(menu));
+			else close();
 		} else if (arrow) {
 			// Left and right belong to what is typed, and to the position of a movie.
 			if (target instanceof HTMLInputElement && (key === 'ArrowLeft' || key === 'ArrowRight')) return;
@@ -66,7 +76,7 @@
 <svelte:window {onkeydown} onmousemove={moved} />
 
 <div class="tv" class:still={!pointer}>
-	<section class="menu" bind:this={menu} inert={!open} aria-label="Channels" onfocusin={(e) => (last = e.target as HTMLElement)}>
+	<section class="menu" bind:this={menu} inert={!open} aria-label="Channels" onfocusin={(e) => open && (last = e.target as HTMLElement)}>
 		<div>
 			<Controls tv />
 			{@render browse()}

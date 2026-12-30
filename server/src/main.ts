@@ -1,15 +1,15 @@
-// The IPerTV server: one computer holds the connection to the provider, and the house watches it in a browser.
+// The IPerTV server: one computer holds the connections to the provider, and the house watches in a browser.
 import { randomInt } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { hostname, networkInterfaces } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { attempts, resumeAt } from '../../src/lib/playback.ts';
+import { resumeAt } from '../../src/lib/playback.ts';
 import { inspect } from './ffmpeg.ts';
 import { readJSON, writeJSON } from './files.ts';
+import { House, TV, type Busy, type Device, type Stream } from './house.ts';
 import { isPrivate, json, serve, type Answer } from './http.ts';
-import { Library, UserError, type Entry, type Section } from './library.ts';
-import { Streamer } from './streamer.ts';
+import { Library, limitOf, UserError, type Section } from './library.ts';
 
 const port = Number(process.env.IPERTV_PORT ?? 8787);
 /** With nobody watching, the connection is given back to the membership after this long. */
@@ -40,87 +40,57 @@ if (process.argv[2] === 'address') {
 const tools = await inspect();
 console.log(`ffmpeg ${tools.version}, converts with ${tools.encoder.name}`);
 const library = new Library();
-const streamer = new Streamer(tools);
+const house = new House(library, tools, IDLE);
+setInterval(() => house.tidy(), 10_000);
 
-let playing: (Entry & { id: string }) | undefined;
-const watchers = new Map<string, number>();
-let seen = 0;
-
-function watching() {
-	const recent = Date.now() - 20_000;
-	for (const [client, at] of watchers) if (at < recent) watchers.delete(client);
-	return watchers.size;
+/** Who asks, the device it's about (a phone may choose for the TV), and the source it looks at. */
+function asked(query: URLSearchParams) {
+	const id = (name: string) => query.get(name)?.replace(/[^\w-]/g, '').slice(0, 40) || undefined;
+	const me = house.device(id('me') ?? 'page', query.get('name')?.slice(0, 20) || undefined);
+	me.polled = Date.now();
+	const on = id('on') === TV && me.id !== TV ? house.device(TV, 'TV') : me;
+	return { me, on, source: id('source') };
 }
 
-function play(entry: Entry, position: number, track?: { audio: number; video?: number }) {
-	const { source, item } = entry;
-	if (item.kind === 'series') throw new UserError('Choose an episode.');
-	saveProgress();
-	const id = library.idOf(source, item);
-	playing = { ...entry, id };
-	library.keep(entry);
-	seen = Date.now();
-	console.log(`plays ${item.name}`);
-	void streamer
-		.play({
-			id,
-			urls: attempts(source, item, true).map((a) => a.url),
-			userAgent: item.userAgent ?? source.userAgent,
-			referrer: item.referrer,
-			live: item.kind === 'live',
-			position,
-			...track
-		})
-		.catch((error) => {
-			console.error('playback failed:', error);
-			streamer.stop('The stream did not start.');
-		});
+function state(me: Device, on: Device, sourceId?: string, busy?: Busy) {
+	const { stream } = on;
+	const streamer = stream?.streamer;
+	const entry = stream?.entry ?? on.last;
+	const shelf = library.shelf(sourceId);
+	// It waits for its picture: that counts as watching.
+	if (me === on && stream && house.active(stream) && !streamer!.ready) me.watched = Date.now();
+	return {
+		sources: library.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, active: s === shelf?.source, limit: limitOf(s), allowed: s.allowed })),
+		loading: shelf?.loading ?? false,
+		error: shelf?.error ?? '',
+		counts: library.counts(shelf),
+		guide: shelf?.guideAt ?? 0,
+		playing: entry && library.show(entry),
+		status: streamer?.status ?? 'idle',
+		message: streamer?.message || on.message,
+		ready: streamer?.ready ?? false,
+		/** Where the picture is. */
+		stream: stream?.id,
+		/** Changes when a player has to start over. */
+		run: stream ? `${stream.id}.${streamer!.run}` : '',
+		position: Math.round(streamer?.position ?? 0),
+		duration: Math.round(streamer?.input?.duration ?? 0),
+		tracks: streamer?.input?.audio ?? [],
+		audio: streamer?.audio,
+		watching: stream ? house.watching(stream).length : 0,
+		/** What else plays in the house. */
+		others: house.playing.filter((s) => s !== stream && house.watching(s).length).map((s) => ({ item: library.show(s.entry!), devices: house.watching(s).map((d) => d.name) })),
+		/** The TV can be chosen for. */
+		tv: house.tv,
+		busy
+	};
 }
 
-/** Where a movie was left, a little before what was read ahead. */
-function saveProgress() {
-	const duration = streamer.input?.duration ?? 0;
-	if (!playing || playing.item.kind === 'live' || !duration) return;
-	library.saveProgress(playing.id, streamer.status === 'ended' ? duration : Math.max(0, streamer.position - 10), duration);
+/** The stream of a device whose sound or position is to change. */
+function streamOf(device: Device): Stream {
+	if (!device.stream?.entry) throw new UserError('Nothing is playing.');
+	return device.stream;
 }
-
-function stop(message = '') {
-	saveProgress();
-	streamer.stop(message);
-	watchers.clear();
-}
-
-streamer.onEnded = () => {
-	saveProgress();
-	console.log('ended');
-};
-
-setInterval(() => {
-	const active = streamer.status === 'playing' || streamer.status === 'starting';
-	if (active && Date.now() - seen > IDLE) {
-		console.log('nobody is watching: stopped');
-		stop('Stopped, as nobody was watching.');
-	} else if (streamer.status === 'playing') saveProgress();
-}, 10_000);
-
-const state = () => ({
-	sources: library.sources.map((s) => ({ id: s.id, name: s.name, kind: s.kind, active: s.id === library.active?.id })),
-	loading: library.loading,
-	error: library.error,
-	counts: library.counts,
-	guide: library.guideAt,
-	playing: playing && library.show(playing),
-	status: streamer.status,
-	message: streamer.message,
-	ready: streamer.ready,
-	/** Changes when a player has to start over. */
-	run: streamer.run,
-	position: Math.round(streamer.position),
-	duration: Math.round(streamer.input?.duration ?? 0),
-	tracks: streamer.input?.audio ?? [],
-	audio: streamer.audio,
-	watching: watching()
-});
 
 const web = join(dirname(fileURLToPath(import.meta.url)), 'web');
 const TYPES: Record<string, string> = {
@@ -142,68 +112,85 @@ const SECTIONS: Section[] = ['live', 'movies', 'series', 'favorites'];
 const sectionOf = (query: URLSearchParams) => SECTIONS.find((s) => s === query.get('section')) ?? 'live';
 
 await serve(port, code, {
-	async get(path, query, client) {
-		const segment = /^(\d+)\.ts$/.exec(path);
-		if (segment || path === 'live.m3u8') {
-			seen = Date.now();
-			watchers.set(client, seen);
-			if (segment) {
-				const data = streamer.segments.get(Number(segment[1]));
-				return data && { type: 'video/mp2t', body: data };
-			}
-			const playlist = streamer.segments.playlist;
-			// A movie that's over says so: players then stop asking.
-			return playlist ? { type: 'application/vnd.apple.mpegurl', body: playlist + (streamer.status === 'ended' ? '#EXT-X-ENDLIST\n' : '') } : undefined;
+	async get(path, query, client, agent) {
+		const file = /^s\/(\d+)\/(?:(\d+)\.ts|live\.m3u8)$/.exec(path);
+		if (file?.[2]) {
+			const data = house.stream(Number(file[1]))?.streamer.segments.get(Number(file[2]));
+			return data && { type: 'video/mp2t', body: data };
 		}
+		if (file || path === 'live.m3u8') {
+			let stream: Stream | undefined;
+			if (file) {
+				stream = house.stream(Number(file[1]));
+				const device = house.device(query.get('me')?.replace(/[^\w-]/g, '').slice(0, 40) || 'page');
+				if (stream && device.stream === stream) device.watched = Date.now();
+			} else {
+				const app = house.device(`app-${client}`, /VLC/i.test(agent) ? 'VLC' : 'App');
+				stream = house.follow(app);
+				app.watched = Date.now();
+			}
+			let playlist = stream?.streamer.segments.playlist;
+			if (!playlist) return undefined;
+			if (!file) playlist = playlist.replace(/^\d+\.ts$/gm, `s/${stream!.id}/$&`);
+			// A movie that's over says so: players then stop asking.
+			return { type: 'application/vnd.apple.mpegurl', body: playlist + (stream!.streamer.status === 'ended' ? '#EXT-X-ENDLIST\n' : '') };
+		}
+		if (!path.startsWith('api/')) return files.get(path);
+		const { me, on, source } = asked(query);
+		await library.shelf(source)?.saved;
 		switch (path) {
-			case 'api/state': return json(state());
-			case 'api/items': return json(library.list(sectionOf(query), query.get('search') ?? '', query.get('group') ?? '', Math.max(0, Number(query.get('offset')) || 0)));
-			case 'api/groups': return json(library.groups(sectionOf(query)));
+			case 'api/state': return json(state(me, on, source));
+			case 'api/items': return json(library.list(sectionOf(query), query.get('search') ?? '', query.get('group') ?? '', Math.max(0, Number(query.get('offset')) || 0), library.shelf(source)));
+			case 'api/groups': return json(library.groups(sectionOf(query), library.shelf(source)));
 			case 'api/details': return json(await library.details(query.get('id') ?? ''));
-			default: return files.get(path);
+			default: return undefined;
 		}
 	},
-	async post(path, body) {
+	async post(path, body, query) {
+		const { me, on, source } = asked(query);
+		if (on !== me && !house.tv) throw new UserError('The TV is off.');
 		switch (path) {
 			case 'api/play': {
 				const entry = library.find(body.id);
 				const left = library.progress(String(body.id));
-				play(entry, entry.item.kind === 'live' || body.fromStart ? 0 : resumeAt(left?.position, left?.duration));
-				return state();
+				const position = entry.item.kind === 'live' || body.fromStart ? 0 : resumeAt(left?.position, left?.duration);
+				return state(me, on, source, house.play(on, entry, position, typeof body.replace === 'number' ? body.replace : undefined));
 			}
 			case 'api/seek': {
+				const stream = streamOf(on);
+				const { streamer } = stream;
 				const position = Number(body.position);
-				if (!playing || playing.item.kind === 'live' || !(position >= 0)) throw new UserError("This can't be moved.");
-				play(playing, position, streamer.audio === undefined ? undefined : { audio: streamer.audio, video: streamer.input?.video?.index });
-				return state();
+				if (stream.entry!.item.kind === 'live' || !(position >= 0)) throw new UserError("This can't be moved.");
+				house.again(stream, position, streamer.audio === undefined ? undefined : { audio: streamer.audio, video: streamer.input?.video?.index });
+				return state(me, on, source);
 			}
 			case 'api/audio': {
+				const stream = streamOf(on);
+				const { streamer } = stream;
 				const track = streamer.input?.audio.find((t) => t.index === body.index);
-				if (!playing || !track) throw new UserError('This sound track is gone.');
-				const position = playing.item.kind === 'live' ? 0 : Math.max(0, streamer.position - 6);
-				play(playing, position, { audio: track.index, video: streamer.input?.video?.index });
-				return state();
+				if (!track) throw new UserError('This sound track is gone.');
+				const position = stream.entry!.item.kind === 'live' ? 0 : Math.max(0, streamer.position - 6);
+				house.again(stream, position, { audio: track.index, video: streamer.input?.video?.index });
+				return state(me, on, source);
 			}
 			case 'api/stop':
-				stop();
-				playing = undefined;
-				return state();
+				house.stop(on);
+				return state(me, on, source);
 			case 'api/favorite':
 				await library.toggleFavorite(String(body.id));
-				return state();
+				return state(me, on, source);
 			case 'api/sources/add':
-				await library.add(body);
-				return state();
+				return state(me, on, await library.add(body));
 			case 'api/sources/open':
 				await library.open(String(body.id), body.refresh === true);
-				return state();
+				return state(me, on, String(body.id));
+			case 'api/sources/limit':
+				await library.setLimit(String(body.id), Number(body.limit));
+				return state(me, on, source);
 			case 'api/sources/remove':
-				if (playing?.source.id === body.id) {
-					stop();
-					playing = undefined;
-				}
+				house.stopSource(String(body.id));
 				await library.remove(String(body.id));
-				return state();
+				return state(me, on, source);
 			default: throw new UserError('Unknown request.');
 		}
 	}
@@ -216,8 +203,7 @@ console.log(`IPerTV is on ${[hostname(), ...addresses()].map((h) => link(h).repl
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 	process.on(signal, () => {
-		saveProgress();
-		streamer.close();
+		house.close();
 		// Leaves the last file the time to be written.
 		setTimeout(() => process.exit(0), 200);
 	});

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { parseM3U } from '../../src/lib/m3u.ts';
-import type { Catalog, Details, Item, Programme, Saved, Source } from '../../src/lib/types.ts';
-import { guideUrl, loadCatalog, loadDetails, serverUrl, shortGuide } from '../../src/lib/xtream.ts';
+import type { Catalog, Details, Item, Programme, Saved, Source as PlainSource } from '../../src/lib/types.ts';
+import { connections, guideUrl, loadCatalog, loadDetails, serverUrl, shortGuide } from '../../src/lib/xtream.ts';
 import { readJSON, removeFile, writeJSON } from './files.ts';
 import { Guide } from './guide.ts';
 
@@ -10,6 +10,7 @@ const GUIDE_AGE = 6 * 3600_000;
 /** Seconds before each new try. */
 const GUIDE_RETRIES = [5, 30, 120, 600];
 const PAGE = 60;
+const UNUSED = 3 * 3600_000;
 
 export class UserError extends Error {}
 
@@ -30,38 +31,96 @@ export interface PublicItem {
 	duration?: number;
 }
 
+export interface Source extends PlainSource {
+	/** Channels at once, as chosen on the page. */
+	limit?: number;
+	/** Channels at once, as told by the provider. */
+	allowed?: number;
+}
+
 export interface Entry {
 	source: Source;
 	item: Item;
 }
 
+/** One, unless something says otherwise; never more than the provider allows. */
+export const limitOf = ({ limit, allowed }: Source): number => Math.min(limit ?? allowed ?? 1, allowed ?? Infinity);
+
+/** The login a source uses, if it can be asked about: playlist links are often made from one. */
+function loginOf(source: Source): Source | undefined {
+	if (source.kind === 'xtream') return source;
+	const query = URL.canParse(source.url) && /\/get\.php$/i.test(new URL(source.url).pathname) ? new URL(source.url).searchParams : undefined;
+	const [username, password] = [query?.get('username'), query?.get('password')];
+	return username && password ? { ...source, kind: 'xtream', url: serverUrl(source.url), username, password } : undefined;
+}
+
+/** Sources with the same login share its connections. */
+export function accountOf(source: Source): string {
+	const login = loginOf(source);
+	return login ? `${serverUrl(login.url)} ${login.username}`.toLowerCase() : source.id;
+}
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The sources, what they hold, the TV guide and the favorites: shared by everyone in the house. */
-export class Library {
-	sources: Source[] = [];
-	active: Source | undefined;
+/** What a source holds. */
+class Shelf {
+	source: Source;
+	catalog: Catalog | undefined;
+	guide: Guide | undefined;
+	/** When the guide was last asked for, and when it was last there. */
+	guideAsked = 0;
+	guideAt = 0;
 	loading = false;
 	error = '';
-	#catalog: Catalog | undefined;
-	#guide: Guide | undefined;
-	/** When it was last asked for, and when it was last there. */
-	#guideAsked = 0;
-	guideAt = 0;
-	#kept: Entry | undefined;
-	#entries = new Map<string, Entry>();
+	/** Changes when it's loaded again, or removed. */
+	turn = 0;
+	entries = new Map<string, Entry>();
+	used = Date.now();
+	/** Once what was saved of it is there. */
+	saved: Promise<void> = Promise.resolve();
+
+	constructor(source: Source) {
+		this.source = source;
+	}
+}
+
+/** The sources, what they hold, their TV guides and the favorites: shared by everyone in the house. */
+export class Library {
+	sources: Source[] = [];
+	#shelves = new Map<string, Shelf>();
+	/** The one that was opened last, for devices that didn't choose. */
+	#latest = '';
+	/** What played can still be asked for when its list has changed. */
+	#kept = new Map<string, Entry>();
 	#favorites: Saved[] = [];
 	#progress: Record<string, { position: number; duration: number }> = {};
-	#opening = 0;
 
 	async start() {
 		this.sources = (await readJSON<Source[]>('sources')) ?? [];
 		this.#favorites = (await readJSON<Saved[]>('favorites')) ?? [];
 		this.#progress = (await readJSON<Record<string, { position: number; duration: number }>>('progress')) ?? {};
-		const settings = await readJSON<{ activeId: string }>('settings');
-		const first = this.sources.find((s) => s.id === settings?.activeId) ?? this.sources[0];
-		if (first) void this.open(first.id);
+		this.#latest = (await readJSON<{ activeId: string }>('settings'))?.activeId ?? '';
+		this.shelf();
 		setInterval(() => this.#refreshWhenOld(), 600_000).unref();
+	}
+
+	/** A source's list, which is loaded when it's first asked for. */
+	shelf(id?: string): Shelf | undefined {
+		const source = this.sources.find((s) => s.id === id) ?? this.sources.find((s) => s.id === this.#latest) ?? this.sources[0];
+		if (!source) return undefined;
+		let shelf = this.#shelves.get(source.id);
+		if (!shelf) {
+			const fresh = (shelf = new Shelf(source));
+			this.#shelves.set(source.id, fresh);
+			fresh.loading = true;
+			fresh.saved = readJSON<Catalog>(`catalog-${source.id}`).then((catalog) => {
+				fresh.catalog = catalog;
+				this.#index(fresh);
+			});
+			void fresh.saved.then(() => this.#load(fresh));
+		}
+		shelf.used = Date.now();
+		return shelf;
 	}
 
 	idOf(source: Source, item: Item): string {
@@ -71,7 +130,7 @@ export class Library {
 	// ── Sources ──────────────────────────────────────────────────────────
 
 	/** Checks a new source by loading it, then saves and opens it. */
-	async add(input: Record<string, unknown>) {
+	async add(input: Record<string, unknown>): Promise<string> {
 		const text = (name: string) => (typeof input[name] === 'string' ? (input[name] as string).trim() : '');
 		const kind = input.kind === 'xtream' ? 'xtream' : 'm3u-url';
 		let url = text('url');
@@ -97,22 +156,39 @@ export class Library {
 		}
 		if (!catalog.live.length && !catalog.movies.length && !catalog.series.length) throw new UserError('This source has no channels.');
 		await writeJSON(`catalog-${source.id}`, catalog);
+		await this.#askAllowed(source);
 		this.sources = [...this.sources, source];
 		await writeJSON('sources', this.sources);
 		await this.open(source.id);
+		return source.id;
+	}
+
+	/** Asks the provider how many channels may play at once. */
+	async #askAllowed(source: Source) {
+		const login = loginOf(source);
+		if (!login) return;
+		const allowed = await connections(login).catch(() => source.allowed);
+		if (allowed === source.allowed) return;
+		source.allowed = allowed;
+		if (this.sources.includes(source)) await writeJSON('sources', this.sources);
+	}
+
+	async setLimit(id: string, limit: number) {
+		const source = this.sources.find((s) => s.id === id);
+		if (!source) throw new UserError('This source is gone.');
+		if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new UserError('Choose a number from 1 to 20.');
+		source.limit = limit;
+		await writeJSON('sources', this.sources);
 	}
 
 	async remove(id: string) {
 		this.sources = this.sources.filter((s) => s.id !== id);
 		this.#favorites = this.#favorites.filter((f) => f.sourceId !== id);
 		await Promise.all([writeJSON('sources', this.sources), writeJSON('favorites', this.#favorites), removeFile(`catalog-${id}`)]);
-		if (this.active?.id !== id) return;
-		this.#opening++;
-		this.active = this.#catalog = this.#guide = undefined;
-		this.loading = false;
-		this.error = '';
-		this.#index();
-		if (this.sources[0]) await this.open(this.sources[0].id);
+		const shelf = this.#shelves.get(id);
+		if (shelf) shelf.turn++;
+		this.#shelves.delete(id);
+		for (const [key, entry] of this.#kept) if (entry.source.id === id) this.#kept.delete(key);
 	}
 
 	async #fetch(source: Source): Promise<Catalog> {
@@ -122,58 +198,55 @@ export class Library {
 		return parseM3U(await response.text());
 	}
 
-	/** Shows a source: what was saved right away, then a fresh list in the background when that's old. */
+	/** Makes a source the one that devices start with, and loads it again if asked to. */
 	async open(id: string, refresh = false) {
-		const source = this.sources.find((s) => s.id === id);
-		if (!source) throw new UserError('This source is gone.');
-		const turn = ++this.#opening;
-		if (this.active?.id !== id) {
-			this.active = source;
-			this.#catalog = this.#guide = undefined;
-			this.#guideAsked = this.guideAt = 0;
-			this.#index();
-			void writeJSON('settings', { activeId: id });
-		}
-		this.error = '';
-		this.loading = true;
-		const saved = this.#catalog ?? (await readJSON<Catalog>(`catalog-${id}`));
-		if (turn !== this.#opening) return;
-		this.#catalog = saved;
-		this.#index();
-		void this.#update(source, turn, refresh || !saved || Date.now() - saved.fetchedAt > CATALOG_AGE, refresh);
+		if (!this.sources.some((s) => s.id === id)) throw new UserError('This source is gone.');
+		if (this.#latest !== id) void writeJSON('settings', { activeId: id });
+		this.#latest = id;
+		const known = this.#shelves.has(id);
+		const shelf = this.shelf(id)!;
+		await shelf.saved;
+		if (known && refresh) void this.#load(shelf, true);
 	}
 
-	async #update(source: Source, turn: number, catalog: boolean, guide: boolean) {
-		const current = () => turn === this.#opening;
-		if (catalog) {
+	/** A fresh list when what was saved is old, and the guide. */
+	async #load(shelf: Shelf, refresh = false) {
+		if (this.#shelves.get(shelf.source.id) !== shelf) return; // removed meanwhile
+		const { source } = shelf;
+		const turn = ++shelf.turn;
+		const current = () => turn === shelf.turn;
+		shelf.error = '';
+		shelf.loading = true;
+		if (refresh || !shelf.catalog || Date.now() - shelf.catalog.fetchedAt > CATALOG_AGE) {
 			try {
 				const fresh = await this.#fetch(source);
 				if (!current()) return;
-				this.#catalog = fresh;
-				this.#index();
+				shelf.catalog = fresh;
+				this.#index(shelf);
 				void writeJSON(`catalog-${source.id}`, fresh);
+				await this.#askAllowed(source);
 			} catch (error) {
 				if (!current()) return;
 				console.warn(`can't update ${source.name}: ${messageOf(error)}`);
-				this.error = `Could not update the list. ${error instanceof TypeError ? "The provider doesn't answer." : messageOf(error)}`;
+				shelf.error = `Could not update the list. ${error instanceof TypeError ? "The provider doesn't answer." : messageOf(error)}`;
 			}
 		}
-		this.loading = false;
-		if (guide || Date.now() - this.#guideAsked > GUIDE_AGE) {
-			// When the computer starts, the network may come after us.
-			for (const seconds of GUIDE_RETRIES) {
-				if ((await this.#loadGuide(source, current)) || !current()) return;
-				await new Promise((resolve) => setTimeout(resolve, seconds * 1000).unref());
-				if (!current()) return;
-			}
-			await this.#loadGuide(source, current);
+		if (!current()) return;
+		shelf.loading = false;
+		if (!refresh && Date.now() - shelf.guideAsked <= GUIDE_AGE) return;
+		// When the computer starts, the network may come after us.
+		for (const seconds of [...GUIDE_RETRIES, 0]) {
+			if ((await this.#loadGuide(shelf, current)) || !seconds || !current()) return;
+			await new Promise((resolve) => setTimeout(resolve, seconds * 1000).unref());
+			if (!current()) return;
 		}
 	}
 
 	/** False when it's worth another try. */
-	async #loadGuide(source: Source, current: () => boolean): Promise<boolean> {
-		const urls = source.epgUrl ? [source.epgUrl] : source.kind === 'xtream' ? [guideUrl(source)] : (this.#catalog?.epgUrls ?? []);
-		this.#guideAsked = Date.now();
+	async #loadGuide(shelf: Shelf, current: () => boolean): Promise<boolean> {
+		const { source } = shelf;
+		const urls = source.epgUrl ? [source.epgUrl] : source.kind === 'xtream' ? [guideUrl(source)] : (shelf.catalog?.epgUrls ?? []);
+		shelf.guideAsked = Date.now();
 		if (!urls.length) return true;
 		const guide = new Guide();
 		let failed = false;
@@ -186,72 +259,77 @@ export class Library {
 		}
 		guide.finish();
 		if (guide.channels) {
-			this.#guide = guide;
-			this.guideAt = Date.now();
+			shelf.guide = guide;
+			shelf.guideAt = Date.now();
 		}
 		console.log(`TV guide of ${source.name}: ${guide.channels} channels`);
 		return guide.channels > 0 || !failed;
 	}
 
 	#refreshWhenOld() {
-		const old = (at: number, age: number) => Date.now() - at > age;
-		if (this.active && !this.loading && (old(this.#catalog?.fetchedAt ?? 0, CATALOG_AGE) || old(this.#guideAsked, GUIDE_AGE))) void this.open(this.active.id);
+		const now = Date.now();
+		for (const [id, shelf] of this.#shelves) {
+			if (shelf.loading) continue;
+			// A big list takes much memory: only the ones that are looked at stay.
+			if (now - shelf.used > UNUSED && id !== this.#latest) {
+				shelf.turn++;
+				this.#shelves.delete(id);
+			} else if (now - (shelf.catalog?.fetchedAt ?? 0) > CATALOG_AGE || now - shelf.guideAsked > GUIDE_AGE) void this.#load(shelf);
+		}
 	}
 
 	/** Every item that can be asked for, by its public id. */
-	#index() {
-		this.#entries.clear();
-		if (this.#kept) this.keep(this.#kept);
-		for (const { sourceId, item } of this.#favorites) {
-			const source = this.sources.find((s) => s.id === sourceId);
-			if (source) this.#entries.set(this.idOf(source, item), { source, item });
-		}
-		const source = this.active;
-		if (!source || !this.#catalog) return;
-		for (const list of [this.#catalog.live, this.#catalog.movies, this.#catalog.series]) for (const item of list) this.#entries.set(this.idOf(source, item), { source, item });
+	#index(shelf: Shelf) {
+		const { source, catalog } = shelf;
+		shelf.entries = new Map();
+		if (!catalog) return;
+		for (const list of [catalog.live, catalog.movies, catalog.series]) for (const item of list) shelf.entries.set(this.idOf(source, item), { source, item });
 	}
 
-	/** What's playing can still be asked for when another source is opened. */
 	keep(entry: Entry) {
-		this.#kept = entry;
-		this.#entries.set(this.idOf(entry.source, entry.item), entry);
+		const id = this.idOf(entry.source, entry.item);
+		this.#kept.delete(id);
+		this.#kept.set(id, entry);
+		if (this.#kept.size > 100) this.#kept.delete(this.#kept.keys().next().value!);
 	}
 
 	// ── Items ────────────────────────────────────────────────────────────
 
 	find(id: unknown): Entry {
-		const entry = this.#entries.get(String(id));
+		const key = String(id);
+		let entry = this.#kept.get(key);
+		for (const shelf of this.#shelves.values()) entry ??= shelf.entries.get(key);
+		entry ??= this.#section('favorites').find((e) => this.idOf(e.source, e.item) === key);
 		if (!entry) throw new UserError('This item is no longer in the list.');
 		return entry;
 	}
 
-	get counts() {
-		return { live: this.#catalog?.live.length ?? 0, movies: this.#catalog?.movies.length ?? 0, series: this.#catalog?.series.length ?? 0, favorites: this.#favorites.length };
+	counts(shelf?: Shelf) {
+		const { live, movies, series } = shelf?.catalog ?? {};
+		return { live: live?.length ?? 0, movies: movies?.length ?? 0, series: series?.length ?? 0, favorites: this.#favorites.length };
 	}
 
-	#section(section: Section): Entry[] | Item[] {
+	#section(section: Section, shelf?: Shelf): Entry[] {
 		if (section === 'favorites') return this.#favorites.flatMap((f) => this.sources.filter((s) => s.id === f.sourceId).map((source) => ({ source, item: f.item })));
-		return this.#catalog?.[section] ?? [];
+		return (shelf?.catalog?.[section] ?? []).map((item) => ({ source: shelf!.source, item }));
 	}
 
-	groups(section: Section): string[] {
-		return section === 'favorites' ? [] : [...new Set((this.#section(section) as Item[]).map((i) => i.group))];
+	groups(section: Section, shelf?: Shelf): string[] {
+		return section === 'favorites' ? [] : [...new Set((shelf?.catalog?.[section] ?? []).map((i) => i.group))];
 	}
 
-	list(section: Section, search: string, group: string, offset: number) {
+	list(section: Section, search: string, group: string, offset: number, shelf?: Shelf) {
 		const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-		const matches = (this.#section(section) as (Entry | Item)[])
-			.map((e) => ('item' in e ? e : { source: this.active!, item: e }))
-			.filter(({ item }) => {
-				const name = item.name.toLowerCase();
-				return (!group || item.group === group) && words.every((w) => name.includes(w));
-			});
+		const matches = this.#section(section, shelf).filter(({ item }) => {
+			const name = item.name.toLowerCase();
+			return (!group || item.group === group) && words.every((w) => name.includes(w));
+		});
 		return { total: matches.length, items: matches.slice(offset, offset + PAGE).map((e) => this.show(e)) };
 	}
 
 	show({ source, item }: Entry): PublicItem {
 		const id = this.idOf(source, item);
-		const upcoming = item.kind === 'live' && source.id === this.active?.id ? (this.#guide?.upcoming(item) ?? []) : [];
+		const upcoming = item.kind === 'live' ? (this.#shelves.get(source.id)?.guide?.upcoming(item) ?? []) : [];
 		const now = Date.now();
 		return {
 			id,
@@ -270,7 +348,7 @@ export class Library {
 	async details(id: string): Promise<{ schedule?: Programme[]; plot?: string; facts?: string[]; seasons?: { name: string; episodes: PublicItem[] }[] }> {
 		const { source, item } = this.find(id);
 		if (item.kind === 'live') {
-			const schedule = source.id === this.active?.id ? (this.#guide?.upcoming(item).slice(0, 40) ?? []) : [];
+			const schedule = this.#shelves.get(source.id)?.guide?.upcoming(item).slice(0, 40) ?? [];
 			if (schedule.length || source.kind !== 'xtream') return { schedule };
 			return { schedule: (await shortGuide(source, item).catch(() => [])).filter((p) => p.stop > Date.now()) };
 		}
@@ -287,7 +365,7 @@ export class Library {
 			seasons: details.seasons.map((s) => ({
 				name: s.name,
 				episodes: s.episodes.map((episode) => {
-					this.#entries.set(this.idOf(source, episode), { source, item: episode });
+					this.#shelves.get(source.id)?.entries.set(this.idOf(source, episode), { source, item: episode });
 					return this.show({ source, item: episode });
 				})
 			}))

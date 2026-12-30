@@ -49,6 +49,12 @@ export async function signIn(source: Source): Promise<void> {
 	if (status && status !== 'Active' && status !== 'Trial') throw new Error(`This account is not active (${status}).`);
 }
 
+/** How many streams the account may play at once, when the server says so. */
+export async function connections(source: Source): Promise<number | undefined> {
+	const allowed = Number(object(object(await call(source)).user_info).max_connections);
+	return allowed > 0 ? allowed : undefined;
+}
+
 function categories(raw: unknown): Map<string, string> {
 	return new Map(list(raw).map((c) => [text(c.category_id), text(c.category_name)]));
 }

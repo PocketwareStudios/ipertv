@@ -26,7 +26,7 @@
 			<p class="dim">{s.playing.now?.title ?? s.playing.group}</p>
 		</div>
 		{#if s.status === 'failed' || s.status === 'idle' || s.status === 'ended'}
-			<button class="primary" onclick={() => house.post('play', { id: s.playing!.id })}>{s.status === 'ended' ? 'Play again' : s.status === 'idle' ? 'Resume' : 'Try again'}</button>
+			<button class="primary" onclick={() => house.play(s.playing!.id)}>{s.status === 'ended' ? 'Play again' : s.status === 'idle' ? 'Resume' : 'Try again'}</button>
 		{/if}
 		<button onclick={() => house.post('stop')}>Stop</button>
 	</div>
@@ -54,5 +54,5 @@
 			{/if}
 		</div>
 	{/if}
-	{#if s.watching > 1}<p class="dim note">{s.watching} devices are watching: what you change here changes for all of them.</p>{/if}
+	{#if s.watching > 1}<p class="dim note">{s.watching} devices are watching this together{movie || s.tracks.length > 1 ? `: ${movie ? 'moving or changing the sound' : 'changing the sound'} does it for all` : ''}.</p>{/if}
 {/if}

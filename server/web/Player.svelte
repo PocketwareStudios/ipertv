@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Hls from 'hls.js/light';
 	import Controls from './Controls.svelte';
-	import { house } from './house.svelte.ts';
+	import { house, me } from './house.svelte.ts';
 
 	let { tv = false }: { tv?: boolean } = $props();
 
@@ -20,7 +20,8 @@
 
 	function load() {
 		unload();
-		if (native) video.src = './live.m3u8';
+		const address = `./s/${s!.stream}/live.m3u8?me=${me}`;
+		if (native) video.src = address;
 		else {
 			hls = new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 8, maxLiveSyncPlaybackRate: 1.05 });
 			hls.on(Hls.Events.ERROR, (_, error) => {
@@ -28,7 +29,7 @@
 				if (error.type === Hls.ErrorTypes.MEDIA_ERROR) hls?.recoverMediaError();
 				else failed = true;
 			});
-			hls.loadSource('./live.m3u8');
+			hls.loadSource(address);
 			hls.attachMedia(video);
 		}
 		start();

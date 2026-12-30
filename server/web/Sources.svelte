@@ -23,8 +23,14 @@
 	<div class="card bar">
 		<div class="grow">
 			<strong>{source.name}</strong>
-			<p class="dim">{source.kind === 'xtream' ? 'Xtream Codes' : 'Playlist link'}{source.active ? ' · in use' : ''}</p>
+			<p class="dim">{source.kind === 'xtream' ? 'Xtream Codes' : 'Playlist link'}{source.active ? ' · in use' : ''}{source.allowed ? ` · the provider allows ${source.allowed} at once` : ''}</p>
 		</div>
+		<label class="limit"
+			>Channels at once
+			<select value={source.limit} onchange={(e) => house.post('sources/limit', { id: source.id, limit: Number(e.currentTarget.value) })}>
+				{#each Array.from({ length: Math.min(source.allowed ?? 8, 20) }, (_, i) => i + 1) as n (n)}<option value={n}>{n}</option>{/each}
+			</select>
+		</label>
 		{#if removing === source.id}
 			<button onclick={() => (removing = '')}>Keep</button>
 			<button class="danger" onclick={() => house.post('sources/remove', { id: source.id })}>Remove with its favorites</button>
@@ -34,6 +40,9 @@
 		{/if}
 	</div>
 {/each}
+{#if house.state?.sources.length}
+	<p class="dim explain">Channels at once: how many different channels your plan plays at the same time. Most play one. With more than your plan has, the provider refuses, or cuts another device off.</p>
+{/if}
 
 <form class="card" onsubmit={add}>
 	<h2>Add a source</h2>

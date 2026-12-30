@@ -36,8 +36,9 @@ const ready = (name: string) => until(`${name} to play`, async () => {
 	if (s.status === 'failed') throw new Error(s.message);
 	return s.ready && s.playing?.name === name && s;
 });
-const playlist = async () => (await fetch(`${base}live.m3u8`)).text();
-const last = async () => Buffer.from(await (await fetch(base + (await playlist()).match(/\d+\.ts/g)!.at(-1))).arrayBuffer());
+const folder = async () => `${base}s/${(await get('api/state')).stream}/`;
+const playlist = async () => (await fetch(`${await folder()}live.m3u8?me=page`)).text();
+const last = async () => Buffer.from(await (await fetch((await folder()) + (await playlist()).match(/\d+\.ts/g)!.at(-1))).arrayBuffer());
 
 /** What ffprobe makes of the latest segment. */
 async function probe() {
@@ -175,6 +176,80 @@ test('movies: sound tracks, moving, resuming, the end', async () => {
 	const { seasons } = await get(`api/details?id=${series.id}`);
 	await post('play', { id: seasons[0].episodes[1].id });
 	await ready('2. Part 2');
+});
+
+/** A device of the house: asks for the state and the picture like the page does. */
+function device(me: string, on = me) {
+	const who = `me=${me}&name=${me}&on=${on}`;
+	const state = () => get(`api/state?${who}`);
+	const self = {
+		state,
+		post: (path: string, body = {}) => post(`${path}?${who}`, body),
+		watch: async () => { const s = await state(); return s.stream ? (await fetch(`${base}s/${s.stream}/live.m3u8?me=${me}`)).status : 0; },
+		ready: (name: string) => until(`${name} on ${on}`, async () => { const s = await state(); return s.ready && s.playing?.name === name && s; })
+	};
+	return self;
+}
+
+test('each device its own channel, up to what the provider allows', async () => {
+	const { sources } = await post('stop');
+	const xtream = sources.find((s: any) => s.name === 'Mock Xtream');
+	const playlistSource = sources.find((s: any) => s.name === 'Mock playlist');
+	assert.deepEqual([xtream.limit, xtream.allowed, playlistSource.limit], [2, 2, 1]);
+	const id = async (source: any, name: string) => (await get(`api/items?section=live&source=${source.id}&search=${encodeURIComponent(name)}`)).items.find((i: any) => i.name === name).id;
+	const [one, two, three] = await Promise.all(['Xtream TS only', 'Xtream TS two', 'Xtream TS three'].map((n) => id(xtream, n)));
+	const [ann, bob, cat, tv] = ['ann', 'bob', 'cat', 'tv'].map((n) => device(n));
+
+	await ann.post('play', { id: one });
+	await bob.post('play', { id: two });
+	const [a, b] = await Promise.all([ann.ready('Xtream TS only'), bob.ready('Xtream TS two')]);
+	assert.notEqual(a.stream, b.stream);
+	assert.deepEqual([await ann.watch(), await bob.watch()], [200, 200]);
+
+	// The third channel is one too many; the same channel isn't.
+	const refused = await cat.post('play', { id: three });
+	assert.deepEqual([refused.busy.limit, refused.busy.streams.length, refused.status], [2, 2, 'idle']);
+	assert.deepEqual(refused.others.map((o: any) => [o.item.name, ...o.devices]).sort(), [['Xtream TS only', 'ann'], ['Xtream TS two', 'bob']]);
+	const joined = await cat.post('play', { id: one });
+	assert.deepEqual([joined.stream, joined.watching, joined.busy], [a.stream, 2, undefined]);
+	assert.ok((await ann.post('play', { id: three })).busy, 'cat would lose its channel');
+
+	// Another source has its own limit.
+	await cat.post('play', { id: await id(playlistSource, 'Raw TS') });
+	await cat.ready('Raw TS');
+	assert.equal((await ann.state()).playing.name, 'Xtream TS only');
+
+	// Making room changes it for who watched, and leaves the others alone.
+	await cat.watch();
+	await cat.post('play', { id: three, replace: b.stream });
+	await cat.ready('Xtream TS three');
+	assert.equal((await bob.state()).playing.name, 'Xtream TS three');
+	assert.equal((await ann.state()).playing.name, 'Xtream TS only');
+
+	// Who stops leaves the others their picture; the last one gives the connection back.
+	await bob.watch();
+	assert.equal((await cat.post('stop')).status, 'idle');
+	assert.equal((await bob.state()).status, 'playing');
+	assert.equal((await bob.post('stop')).status, 'idle');
+
+	// A phone chooses for the TV, when it's on.
+	assert.match((await device('bob', 'tv').post('play', { id: two })).error, /TV is off/);
+	assert.equal((await tv.state()).status, 'idle');
+	await device('bob', 'tv').post('play', { id: two });
+	await tv.ready('Xtream TS two');
+	assert.equal((await bob.state()).status, 'idle');
+	const app = await (await fetch(`${base}live.m3u8`)).text();
+	assert.ok(app.includes(`s/${(await tv.state()).stream}/`), 'an app gets the channel of the TV');
+	for (const d of [ann, tv]) await d.post('stop');
+	assert.ok(!mockLog.includes('TOO MANY'), mockLog.match(/TOO MANY.*/)?.[0]);
+});
+
+test('the limit can be lowered, not raised above what the provider allows', async () => {
+	const { sources } = await get('api/state');
+	const { id } = sources.find((s: any) => s.name === 'Mock Xtream');
+	const limit = async (n: number) => (await post('sources/limit', { id, limit: n })).sources?.find((s: any) => s.id === id).limit;
+	assert.deepEqual([await limit(1), await limit(5), await limit(2)], [1, 2, 2]);
+	assert.match((await post('sources/limit', { id, limit: 0 })).error, /1 to 20/);
 });
 
 test('gives the connection back when nobody watches, and remembers after a restart', async () => {

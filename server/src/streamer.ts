@@ -19,6 +19,8 @@ export interface Request {
 	/** ffmpeg's numbers of the sound track, when it was chosen, and of the picture that goes with it. */
 	audio?: number;
 	video?: number;
+	/** What has to be over before the connection is opened. */
+	after?: Promise<unknown>;
 }
 
 export type Status = 'idle' | 'starting' | 'playing' | 'ended' | 'failed';
@@ -29,9 +31,12 @@ const STALL_TIMEOUT = 20_000;
 const LEAD = 10;
 const RETRIES = 5;
 
+/** The streams that browsers can't play as they are. */
+const converted = new Set<string>();
+
 /**
- * Plays one stream at a time into `segments`: a membership often allows a single connection, so the next one is only
- * opened once ffmpeg, which holds the connection, is gone.
+ * Plays one stream at a time into `segments`: a membership allows few connections, often a single one, so the
+ * next is only opened once ffmpeg, which holds the connection, is gone.
  */
 export class Streamer {
 	readonly segments = new Segments();
@@ -50,7 +55,6 @@ export class Streamer {
 	#request: Request | undefined;
 	#turn = 0;
 	#files = 0;
-	#converted = new Set<string>();
 	/** Seconds of the stream that were read since it was opened. */
 	#read = 0;
 
@@ -61,6 +65,10 @@ export class Streamer {
 	/** Where a movie is: a little ahead of what the devices show. */
 	get position(): number {
 		return (this.#request?.position ?? 0) + this.#read;
+	}
+	/** Its connection is closed. */
+	get gone(): Promise<void> {
+		return this.#gone;
 	}
 	get audio(): number | undefined {
 		return this.#request?.audio ?? this.input?.audio[0]?.index;
@@ -133,9 +141,10 @@ export class Streamer {
 	async #open(url: string, turn: number): Promise<{ seconds: number; why: string }> {
 		this.#kill();
 		await this.#gone;
+		await this.#request!.after;
 		if (turn !== this.#turn) return { seconds: 0, why: '' };
 		const request = this.#request!;
-		const convert = this.#converted.has(request.id);
+		const convert = converted.has(request.id);
 		const prefix = `${++this.#files}-`;
 		const child = spawn(FFMPEG, this.#arguments(url, request, convert, prefix), { cwd: this.#dir, stdio: ['ignore', 'pipe', 'pipe'] });
 		this.#child = child;
@@ -156,7 +165,7 @@ export class Streamer {
 			input = readInput(log);
 			if (!input || !mine()) return;
 			if (input.video && !input.video.playable && !convert) {
-				this.#converted.add(request.id);
+				converted.add(request.id);
 				again = true;
 				child.kill('SIGKILL');
 				return;

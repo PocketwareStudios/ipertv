@@ -12,8 +12,8 @@ export interface Answer {
 }
 
 export interface Routes {
-	get(path: string, query: URLSearchParams, client: string): Answer | undefined | Promise<Answer | undefined>;
-	post(path: string, body: Record<string, unknown>): Promise<unknown>;
+	get(path: string, query: URLSearchParams, client: string, agent: string): Answer | undefined | Promise<Answer | undefined>;
+	post(path: string, body: Record<string, unknown>, query: URLSearchParams): Promise<unknown>;
 }
 
 export const json = (value: unknown, status = 200): Answer => ({ status, type: 'application/json', body: JSON.stringify(value) });
@@ -72,11 +72,11 @@ export function serve(port: number, code: string, routes: Routes): Promise<Serve
 		const path = rest.join('/');
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const client = (request.socket.remoteAddress ?? '').replace(/^::ffff:/i, '');
-			return send((await routes.get(path, url.searchParams, client)) ?? { status: 404, type: 'text/plain', body: 'Not found' });
+			return send((await routes.get(path, url.searchParams, client, request.headers['user-agent'] ?? '')) ?? { status: 404, type: 'text/plain', body: 'Not found' });
 		}
 		// Other websites can't send this type without asking first.
 		if (request.method !== 'POST' || !request.headers['content-type']?.startsWith('application/json')) return send(json({ error: 'Not allowed.' }, 405));
-		send(json((await routes.post(path, await bodyOf(request))) ?? {}));
+		send(json((await routes.post(path, await bodyOf(request), url.searchParams)) ?? {}));
 	}
 
 	server.on('connection', (socket) => {

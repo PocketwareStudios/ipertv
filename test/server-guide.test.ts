@@ -21,9 +21,9 @@ test('the TV guide is asked for again when the network was not ready', async () 
 	try {
 		const library = new Library();
 		await library.add({ kind: 'm3u', type: 'm3u', name: 'Test', url: `${base}/list.m3u`, epgUrl: `${base}/guide.xml` });
-		for (const end = Date.now() + 12_000; !library.guideAt && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 100));
+		for (const end = Date.now() + 12_000; !library.shelf()?.guideAt && Date.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 100));
 		assert.equal(asked, 2);
-		assert.ok(library.guideAt > 0);
+		assert.ok(library.shelf()!.guideAt > 0);
 	} finally {
 		provider.closeAllConnections();
 		provider.close();

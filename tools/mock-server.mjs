@@ -60,9 +60,9 @@ const playlist = () =>
 function xtream(query) {
 	if (query.get('username') !== 'demo' || query.get('password') !== 'demo') return { user_info: { auth: 0 } };
 	switch (query.get('action')) {
-		case null: return { user_info: { auth: 1, status: 'Active' }, server_info: {} };
+		case null: return { user_info: { auth: 1, status: 'Active', max_connections: '2', active_cons: '0' }, server_info: {} };
 		case 'get_live_categories': return [{ category_id: '1', category_name: 'Xtream News' }];
-		case 'get_live_streams': return [{ stream_id: 1, name: 'Xtream One', category_id: '1', stream_icon: null, epg_channel_id: 'ch1.tv' }, { stream_id: 2, name: 'Xtream TS only', category_id: '1' }];
+		case 'get_live_streams': return [{ stream_id: 1, name: 'Xtream One', category_id: '1', stream_icon: null, epg_channel_id: 'ch1.tv' }, { stream_id: 2, name: 'Xtream TS only', category_id: '1' }, { stream_id: 3, name: 'Xtream TS two', category_id: '1' }, { stream_id: 4, name: 'Xtream TS three', category_id: '1' }];
 		case 'get_vod_categories': return [{ category_id: '5', category_name: 'Drama' }];
 		case 'get_vod_streams':
 			return Array.from({ length: 60 }, (_, i) => ({ stream_id: 100 + i, name: `Movie ${i + 1}`, category_id: 5, rating: '7.5', container_extension: i === 1 ? 'mkv' : 'mp4', stream_icon: `${base}/media/poster.png` }));
@@ -92,11 +92,11 @@ function sendFile(request, response, name) {
 	createReadStream(file, { start, end }).on('error', () => response.destroy()).pipe(response);
 }
 
-/** A live MPEG-TS stream: no length, no seeking. Counts the open ones: an account often allows a single one. */
-let open = 0;
-function sendLive(response, file) {
-	if (++open > 1) console.log(`TOO MANY STREAMS: ${open}`);
-	response.on('close', () => open--);
+/** A live MPEG-TS stream: no length, no seeking. Counts the open ones: the playlist allows one, the Xtream account two. */
+const open = { playlist: 0, xtream: 0 };
+function sendLive(response, file, account = 'playlist') {
+	if (++open[account] > (account === 'xtream' ? 2 : 1)) console.log(`TOO MANY STREAMS: ${open[account]} of ${account}`);
+	response.on('close', () => open[account]--);
 	response.writeHead(200, { 'Content-Type': 'video/mp2t' });
 	createReadStream(join(media, file)).on('error', () => response.destroy()).pipe(response);
 }
@@ -108,9 +108,10 @@ createServer((request, response) => {
 	if (pathname === '/playlist.m3u') return response.end(playlist());
 	if (pathname === '/guides/epg_TV1.xml.gz' || pathname === '/xmltv.php') return response.end(guide());
 	if (pathname === '/player_api.php') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(xtream(searchParams)));
-	if (pathname === '/raw' || /^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(response, 'raw.ts');
+	if (pathname === '/raw') return sendLive(response, 'raw.ts');
+	if (/^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(response, 'raw.ts', 'xtream');
 	if (pathname === '/hevc') return sendLive(response, 'hevc.ts');
-	if (pathname === '/live/demo/demo/2.m3u8') return response.writeHead(404).end();
+	if (/^\/live\/demo\/demo\/[234]\.m3u8$/.test(pathname)) return response.writeHead(404).end();
 	if (/^\/live\/demo\/demo\/\d+\.m3u8$/.test(pathname)) return response.writeHead(302, { Location: '/media/live.m3u8' }).end();
 	if (pathname === '/movie/demo/demo/101.mkv') return sendFile(request, response, 'movie.mkv');
 	if (/^\/(movie|series)\/demo\/demo\/\d+\.mp4$/.test(pathname)) return sendFile(request, response, 'movie.mp4');

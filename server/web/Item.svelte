@@ -13,10 +13,12 @@
 		details = null;
 		error = '';
 		const { id } = item;
+		let shown = true;
 		get<Details>('details', { id }).then(
-			(d) => id === item.id && (details = d),
-			(e) => id === item.id && (error = e.message)
+			(d) => shown && (details = d),
+			(e) => shown && (error = e.message)
 		);
+		return () => (shown = false);
 	});
 	const season = $derived(details?.seasons?.find((s) => s.name === chosen) ?? details?.seasons?.[0]);
 	const resume = $derived(resumeAt(item.position, item.duration));
@@ -29,8 +31,8 @@
 </div>
 {#if item.kind === 'movie'}
 	<div class="bar">
-		<button class="primary" onclick={() => house.post('play', { id: item.id })}>{resume ? `Resume at ${duration(resume)}` : 'Play'}</button>
-		{#if resume}<button onclick={() => house.post('play', { id: item.id, fromStart: true })}>From the start</button>{/if}
+		<button class="primary" onclick={() => house.play(item.id)}>{resume ? `Resume at ${duration(resume)}` : 'Play'}</button>
+		{#if resume}<button onclick={() => house.play(item.id, { fromStart: true })}>From the start</button>{/if}
 	</div>
 {/if}
 {#if error}<p class="error">{error}</p>{/if}
@@ -58,7 +60,7 @@
 			{#each season.episodes as episode (episode.id)}
 				{@const at = resumeAt(episode.position, episode.duration)}
 				<li class:on={on(episode)}>
-					<button class="row" onclick={() => house.post('play', { id: episode.id })}
+					<button class="row" onclick={() => house.play(episode.id)}
 						><span class="grow"><strong>{episode.name}</strong>{#if at}<span class="dim">Resume at {duration(at)}</span>{/if}</span></button
 					>
 				</li>
