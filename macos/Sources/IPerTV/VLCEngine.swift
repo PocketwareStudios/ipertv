@@ -8,12 +8,21 @@ final class VLCEngine: NSObject, Engine, VLCMediaPlayerDelegate {
 	private var player: VLCMediaPlayer?
 	private var started = false
 	private var lastTracks: NSDictionary?
+	private var segmenter: HLSSegmenter?
+	private let sharing: SharingModule
+	/// Called when what's playing must be loaded again to be shared: its video has to be converted.
+	var reload: (() -> Void)?
 	/// Closing a stream waits for the network, so it's done here, in order, off the main thread.
 	private let closing = DispatchQueue(label: "ipertv.vlc.closing", qos: .userInitiated)
 	weak var delegate: EngineDelegate?
 
+	init(sharing: SharingModule) { self.sharing = sharing }
+
 	var view: NSView { container }
-	var hasPicture: Bool { (player?.media?.statistics.displayedPictures ?? 0) > 0 }
+	/// VLC doesn't count the pictures of a stream it shares: then, whether it has made its view for them.
+	var hasPicture: Bool {
+		(player?.media?.statistics.displayedPictures ?? 0) > 0 || (segmenter != nil && started && container.subviews.last?.subviews.isEmpty == false)
+	}
 	/// 0–100, kept from one stream to the next.
 	var volume = 100 { didSet { player?.audio?.volume = Int32(min(100, max(0, volume))) } }
 
@@ -27,6 +36,11 @@ final class VLCEngine: NSObject, Engine, VLCMediaPlayerDelegate {
 		if let agent = stream.userAgent { media.addOption(":http-user-agent=\(agent)") }
 		if let referrer = stream.referrer { media.addOption(":http-referrer=\(referrer)") }
 		if stream.position > 0 { media.addOption(":start-time=\(stream.position)") }
+		segmenter = sharing.segmenter(for: stream.url) { [weak self, weak player] in
+			guard let self, let player, player === self.player else { return }
+			reload?()
+		}
+		if let segmenter { share(media, segmenter, video: sharing.conversion(for: stream.url)) }
 		started = false
 		lastTracks = nil
 		player.delegate = self
@@ -35,13 +49,24 @@ final class VLCEngine: NSObject, Engine, VLCMediaPlayerDelegate {
 		player.play()
 	}
 
+	/// Plays as usual, and writes a copy that phones and browsers can play: H.264 as it is, or made with the Mac's video
+	/// hardware; stereo AAC sound, as theirs varies too much. Without subtitles, which would need the picture redrawn.
+	private func share(_ media: VLCMedia, _ segmenter: HLSSegmenter, video: String) {
+		media.addOption(":sout=#duplicate{dst=display,dst=\"transcode{\(video)acodec=mp4a,ab=160,channels=2,samplerate=48000}"
+			+ ":std{access=fd,mux=ts,dst=\(segmenter.input)}\",select=\"no-spu\"}")
+		media.addOption(":no-sout-all") // the chosen sound track, not all of them at once
+	}
+
 	func stop(done: @escaping () -> Void) {
 		if let old = player {
 			player = nil
 			old.delegate = nil
+			let segmenter = segmenter
+			self.segmenter = nil
 			let video = container.subviews
 			closing.async {
 				old.stop()
+				segmenter?.finish()
 				// Released on the main thread, after its last frame.
 				DispatchQueue.main.async {
 					video.forEach { $0.removeFromSuperview() }

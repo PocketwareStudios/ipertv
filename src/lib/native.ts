@@ -31,6 +31,25 @@ export const guide = {
 	schedule: (sourceId: string, item: Item) => callNative<Programme[]>('guide', 'schedule', sourceId, channel(item))
 };
 
+export interface SharingStatus {
+	/** The addresses, unless this Mac has no network. */
+	page?: string;
+	stream?: string;
+	/** The page's address as a QR code (a data: URL). */
+	qr?: string;
+	/** Devices that got some video in the last seconds. */
+	watching: number;
+}
+
+/** See SharingModule.swift. */
+export const sharing = {
+	start: (code: string) => callNative<void>('sharing', 'start', code),
+	stop: () => callNative<void>('sharing', 'stop'),
+	setTitle: (title: string | null) => callNative<void>('sharing', 'setTitle', title),
+	status: () => callNative<SharingStatus>('sharing', 'status'),
+	copy: (text: string) => callNative<void>('sharing', 'copy', text)
+};
+
 export type PlayerState = 'loading' | 'playing' | 'paused' | 'ended' | 'failed';
 
 export interface Stream {

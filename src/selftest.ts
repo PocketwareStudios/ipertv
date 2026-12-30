@@ -3,6 +3,7 @@
 import { root as rendererRoot } from 'svelte-appkit';
 import { callNative } from 'svelte-appkit/modules';
 import { app, messageOf } from './lib/app.svelte.ts';
+import { sharing } from './lib/native.ts';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const drive = <T = boolean>(command: string, arg: string | number = ''): T => globalThis.__native!.test!(command, arg) as T;
@@ -207,6 +208,76 @@ const steps = (server: string): [string, () => Promise<void>][] => [
 		await click('Close');
 		await click('Recent');
 		await shows('The Show · Mock Xtream');
+	}],
+	['14-sharing', async () => {
+		const get = async (path: string) => {
+			const { page } = await sharing.status();
+			// This Mac's own address: the test needs no network.
+			return fetch(page!.replace(/\/\/[\d.]+/, '//127.0.0.1') + path);
+		};
+		const playlist = async () => ((await get('live.m3u8')).ok ? (await get('live.m3u8')).text() : '');
+		/** The numbers of the segments since the last change of channel. */
+		const latest = async () => (await playlist()).split('#EXT-X-DISCONTINUITY\n').at(-1)!.match(/\d+(?=\.ts)/g)?.map(Number) ?? [];
+		const shares = async (title: string, after = -1) => {
+			for (const end = Date.now() + 20000; ; await sleep(200)) {
+				if (Date.now() > end) throw new Error(`${title} isn't shared:\n${await playlist()}`);
+				const numbers = (await latest()).filter((n) => n > after);
+				if (numbers.length < 2) continue;
+				expect((await (await get('status')).json()).title === title, 'another title');
+				const bytes = (await (await get(`${numbers.at(-1)}.ts`)).arrayBuffer()).byteLength;
+				expect(bytes > 20000 && bytes % 188 === 0, `a segment of ${bytes} bytes`);
+				return numbers.at(-1)!;
+			}
+		};
+		await until('the first source', () => pick('Mock playlist', (o) => o === 'Mock playlist'));
+		await shows('Page 1 of 24');
+		await sleep(300);
+		await click('Channel 1');
+		await plays('system');
+		await click('Sharing');
+		await click('Start sharing');
+		await plays('vlc'); // what was playing goes on, shared
+		await shows('loaded 310×310'); // the QR code
+		let last = await shares('Channel 1');
+		await until('a device that watches', () => /"[1-9]\d* devices? (is|are) watching"/.test(tree()));
+		expect((await (await get('')).text()).includes('<video'), 'no page');
+		expect((await (await get('hls.js')).text()).length > 100000, 'no player for the page');
+		const { page } = await sharing.status();
+		const wrong = await fetch(page!.replace(/\/\/[\d.]+/, '//127.0.0.1').replace(/\w+\/$/, 'wrongcode/status'));
+		expect(wrong.status === 404, 'it answers without the code');
+		drive('snapshot', '14-sharing-on');
+		await click('Live TV');
+		await click('Raw TS');
+		await plays('vlc');
+		last = await shares('Raw TS', last);
+		await click('HEVC'); // converted
+		await until('the converted channel', () => app.selected?.item.name === 'HEVC' && app.playing?.state === 'playing', 20000);
+		last = await shares('HEVC', last);
+		// The controls still work on what's shared.
+		await until('the second source', () => pick('Mock playlist', (o) => o === 'Mock Xtream'));
+		await shows('"Xtream One"');
+		await click('Movies');
+		await click('Movie 2');
+		await click('From the start');
+		await plays('vlc');
+		await until('its tracks', () => app.tracks?.audio.length === 2);
+		await until('the seek bar', () => seekTo(45));
+		await until('the new position', () => app.time.position >= 44 && app.time.position < 58);
+		const second = app.tracks!.audio[1].id;
+		pick('2. ', (o) => o.startsWith('2. '));
+		await until('the second sound track', () => app.tracks?.audioTrack === second, 4000);
+		await click('Pause');
+		await until('the pause', () => app.playing?.state === 'paused');
+		await click('Resume');
+		await until('playback again', () => app.playing?.state === 'playing');
+		await shares('Movie 2', last);
+		await click('Sharing · on');
+		await click('Stop sharing');
+		await until('no more sharing', () => !app.sharing);
+		const off = await fetch(page!.replace(/\/\/[\d.]+/, '//127.0.0.1')).then(() => 'answers', () => 'off');
+		expect(off === 'off', 'it still answers');
+		await plays('vlc'); // an MKV: still VLC
+		await click('Close');
 	}],
 	['14-saved', async () => {
 		await sleep(300);

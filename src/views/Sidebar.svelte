@@ -7,7 +7,7 @@
 		const list: { id: Section; label: string }[] = [{ id: 'live', label: 'Live TV' }];
 		if (app.catalog?.movies.length) list.push({ id: 'movies', label: 'Movies' });
 		if (app.catalog?.series.length) list.push({ id: 'series', label: 'Series' });
-		return [...list, { id: 'favorites', label: 'Favorites' }, { id: 'recent', label: 'Recent' }, { id: 'sources', label: 'Sources' }] as typeof list;
+		return [...list, { id: 'favorites', label: 'Favorites' }, { id: 'recent', label: 'Recent' }, { id: 'sharing', label: app.sharing ? 'Sharing · on' : 'Sharing' }, { id: 'sources', label: 'Sources' }] as typeof list;
 	});
 
 	// The pop-up menu works with labels, which must differ: number the sources that share a name.

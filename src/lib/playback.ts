@@ -12,9 +12,10 @@ export interface Attempt {
 /** What Apple's player can open. An address that doesn't say what it is goes to VLC. */
 const SYSTEM = /^https?:\/\/[^?#]+\.(m3u8|mp4|m4v|mov|mp3|m4a|aac)([?#]|$)/i;
 
-/** How to play an item: what to try, in order, until one works. */
-export function attempts(source: Source, item: Item): Attempt[] {
+/** How to play an item: what to try, in order, until one works. Only VLC can share what it plays with other devices. */
+export function attempts(source: Source, item: Item, shared = false): Attempt[] {
 	const urls = candidates(source, item);
+	if (shared) return urls.map((url) => ({ url, engine: 'vlc' }));
 	return urls.flatMap((url, i) => {
 		const list: Attempt[] = [];
 		if (SYSTEM.test(url)) list.push({ url, engine: 'system' });

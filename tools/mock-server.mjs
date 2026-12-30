@@ -26,11 +26,14 @@ if (missing('movie.mkv')) {
 	ffmpeg('-i', 'movie.mp4', '-i', 'subtitles.srt', '-map', '0:v', '-map', '0:a', '-map', '0:a', '-map', '1', '-c', 'copy', '-c:s', 'srt',
 		'-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fra', '-disposition:s:0', '0', 'movie.mkv');
 }
+if (missing('hevc.ts')) // bigger than HD, in a format browsers don't play
+	ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=2560x1440:r=25:d=60', '-f', 'lavfi', '-i', 'sine=f=660:d=60',
+		'-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=50', '-pix_fmt', 'yuv420p', '-c:a', 'ac3', '-f', 'mpegts', 'hevc.ts');
 if (missing('poster.png')) ffmpeg('-f', 'lavfi', '-i', 'color=c=0x3366cc:s=120x180', '-frames:v', '1', 'poster.png');
 
 const CHANNELS = 1200;
 const GROUPS = ['News', 'Sport', 'Films'];
-const channels = Array.from({ length: CHANNELS }, (_, i) => ({ n: i + 1, name: i === 1 ? 'Broken' : i === 2 ? 'Raw TS' : `Channel ${i + 1}`, group: GROUPS[i % 3] }));
+const channels = Array.from({ length: CHANNELS }, (_, i) => ({ n: i + 1, name: i === 1 ? 'Broken' : i === 2 ? 'Raw TS' : i === 5 ? 'HEVC' : `Channel ${i + 1}`, group: GROUPS[i % 3] }));
 
 function guide() {
 	const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
@@ -51,7 +54,7 @@ const playlist = () =>
 	[`#EXTM3U x-tvg-url="${['ALL_SOURCES1', 'CA1', 'DE1', 'FR1', 'TV1', 'UK1', 'US1'].map((n) => `${base}/guides/epg_${n}.xml.gz`).join(', ')}"`]
 		.concat(channels.flatMap((c) => [
 			`#EXTINF:-1 tvg-id="ch${c.n}.tv" tvg-logo="${base}/media/poster.png" group-title="${c.group}",${c.name}`,
-			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : `${base}/media/live.m3u8?c=${c.n}`
+			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : c.name === 'HEVC' ? `${base}/hevc` : `${base}/media/live.m3u8?c=${c.n}`
 		])).join('\n');
 
 function xtream(query) {
@@ -91,11 +94,11 @@ function sendFile(request, response, name) {
 
 /** A live MPEG-TS stream: no length, no seeking. Counts the open ones: an account often allows a single one. */
 let open = 0;
-function sendLive(request, response) {
+function sendLive(response, file) {
 	if (++open > 1) console.log(`TOO MANY STREAMS: ${open}`);
 	response.on('close', () => open--);
 	response.writeHead(200, { 'Content-Type': 'video/mp2t' });
-	createReadStream(join(media, 'raw.ts')).on('error', () => response.destroy()).pipe(response);
+	createReadStream(join(media, file)).on('error', () => response.destroy()).pipe(response);
 }
 
 createServer((request, response) => {
@@ -105,7 +108,8 @@ createServer((request, response) => {
 	if (pathname === '/playlist.m3u') return response.end(playlist());
 	if (pathname === '/guides/epg_TV1.xml.gz' || pathname === '/xmltv.php') return response.end(guide());
 	if (pathname === '/player_api.php') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(xtream(searchParams)));
-	if (pathname === '/raw' || /^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(request, response);
+	if (pathname === '/raw' || /^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(response, 'raw.ts');
+	if (pathname === '/hevc') return sendLive(response, 'hevc.ts');
 	if (pathname === '/live/demo/demo/2.m3u8') return response.writeHead(404).end();
 	if (/^\/live\/demo\/demo\/\d+\.m3u8$/.test(pathname)) return response.writeHead(302, { Location: '/media/live.m3u8' }).end();
 	if (pathname === '/movie/demo/demo/101.mkv') return sendFile(request, response, 'movie.mkv');

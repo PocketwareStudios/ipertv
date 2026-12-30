@@ -1,11 +1,11 @@
 import { keepScreenAwake } from 'svelte-appkit/device';
 import { parseM3U } from './m3u.ts';
-import { guide, player, readJSON, removeFile, writeJSON, type NowNext, type PlayerState, type Time, type Tracks } from './native.ts';
+import { guide, player, readJSON, removeFile, sharing, writeJSON, type NowNext, type PlayerState, type Time, type Tracks } from './native.ts';
 import { attempts, externalUrl, resumeAt, type Attempt } from './playback.ts';
 import type { Catalog, Details, Item, Programme, Saved, Source } from './types.ts';
 import { guideUrl, loadCatalog, loadDetails, shortGuide, signIn } from './xtream.ts';
 
-export type Section = 'live' | 'movies' | 'series' | 'favorites' | 'recent' | 'sources';
+export type Section = 'live' | 'movies' | 'series' | 'favorites' | 'recent' | 'sharing' | 'sources';
 
 /** After this long, a source is loaded again when it's opened. */
 const CATALOG_AGE = 12 * 3600 * 1000;
@@ -13,6 +13,12 @@ const HISTORY_LENGTH = 100;
 
 export const keyOf = (sourceId: string, item: Item) => `${sourceId}/${item.id}`;
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The secret part of the sharing address: easy to type on a TV, without letters that look like digits. */
+function newCode(): string {
+	const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+	return Array.from({ length: 8 }, () => letters[Math.floor(Math.random() * letters.length)]).join('');
+}
 
 interface Playing {
 	source: Source;
@@ -58,6 +64,9 @@ class App {
 	tracks = $state.raw<Tracks | null>(null);
 	volume = $state(100);
 	externalPlayers = $state.raw<string[]>([]);
+	/** What plays here can be watched on the other devices of the house. */
+	sharing = $state(false);
+	sharingError = $state('');
 
 	active = $derived(this.sources.find((s) => s.id === this.activeId));
 	favoriteKeys = $derived(new Set(this.favorites.map((f) => keyOf(f.sourceId, f.item))));
@@ -89,6 +98,7 @@ class App {
 		this.favorites = favorites ?? [];
 		this.history = history ?? [];
 		this.externalPlayers = externalPlayers;
+		if ((await readJSON<{ on: boolean }>('sharing'))?.on) await this.setSharing(true);
 		this.ready = true;
 		const first = this.sources.find((s) => s.id === settings?.activeId) ?? this.sources[0];
 		if (first) await this.open(first);
@@ -195,6 +205,27 @@ class App {
 		return guide.now(this.activeId, items);
 	}
 
+	// ── Sharing ──────────────────────────────────────────────────────────
+
+	async setSharing(on: boolean) {
+		this.sharingError = '';
+		try {
+			// The address stays the same from one time to the next.
+			const code = (await readJSON<{ code: string }>('sharing'))?.code ?? newCode();
+			await (on ? sharing.start(code) : sharing.stop());
+			this.sharing = on;
+			await writeJSON('sharing', { code, on });
+		} catch (error) {
+			this.sharing = false;
+			this.sharingError = `Can't share: ${messageOf(error)}`;
+		}
+		// Another player, or the same one without its copy.
+		const playing = this.playing;
+		if (!playing || playing.state === 'failed' || playing.state === 'ended') return;
+		this.#left = playing;
+		this.#attempt({ ...playing, from: playing.item.kind === 'live' ? 0 : this.time.position }, attempts(playing.source, playing.item, this.sharing));
+	}
+
 	// ── The selected item ────────────────────────────────────────────────
 
 	async select(source: Source, item: Item) {
@@ -252,7 +283,7 @@ class App {
 		const saved = this.progress(source, item);
 		const from = fromStart || item.kind === 'live' ? 0 : resumeAt(saved?.position, saved?.duration);
 		this.#left = this.playing;
-		this.#attempt({ source, item, from }, attempts(source, item));
+		this.#attempt({ source, item, from }, attempts(source, item, this.sharing));
 	}
 
 	/** The user's way out when Apple's player shows no picture or has no sound: it doesn't report that. */
@@ -274,6 +305,7 @@ class App {
 			return;
 		}
 		this.playing = { source, item, from, id, now, rest, state: 'loading' };
+		void sharing.setTitle(item.name);
 		player
 			.load({ id, ...now, position: from, userAgent: item.userAgent ?? source.userAgent, referrer: item.referrer })
 			.catch((error) => {
@@ -286,6 +318,7 @@ class App {
 		void player.stop(); // reports the last position, which is saved through `#left`
 		this.#left = this.playing;
 		this.playing = null;
+		void sharing.setTitle(null);
 		this.setFullScreen(false);
 		void keepScreenAwake(false);
 	}

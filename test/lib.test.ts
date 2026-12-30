@@ -90,6 +90,8 @@ test('engines: Apple\'s player where it can, VLC for the rest and as a fallback'
 	assert.deepEqual(m3u('http://h/watch?f=x.mp4'), ['vlc watch?f=x.mp4']);
 	assert.deepEqual(m3u('rtsp://h/cam.mp4'), ['vlc cam.mp4']);
 	assert.deepEqual(attempts({ ...source, kind: 'm3u-url' }, { ...channel }), []);
+	// Shared with other devices: only VLC can.
+	assert.deepEqual(attempts(source, channel, true).map((a) => `${a.engine} ${a.url.split('/').pop()}`), ['vlc 7.m3u8', 'vlc 7.ts']);
 });
 
 test('xtream: tolerates loose types', () => {

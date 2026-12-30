@@ -24,7 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 		host.runtime.register(StorageModule())
 		host.runtime.register(GuideModule())
-		host.runtime.register(PlayerModule())
+		let sharing = SharingModule()
+		host.runtime.register(sharing)
+		host.runtime.register(PlayerModule(sharing: sharing))
 		rowClicks.install(in: window)
 		if testDir != nil { host.runtime.register(TestClicksModule()) }
 

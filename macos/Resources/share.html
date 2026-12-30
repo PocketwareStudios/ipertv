@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>IPerTV</title>
+<style>
+	:root { color-scheme: dark; }
+	body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; background: #0e1120; color: #f2f4fa; font: 17px/1.4 system-ui, sans-serif; }
+	header { padding: 14px 18px; }
+	h1 { margin: 0; font-size: 20px; overflow-wrap: anywhere; }
+	p { margin: 2px 0 0; color: #a9b1c9; font-size: 15px; }
+	main { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; background: #000; min-height: 0; }
+	video { width: 100%; max-height: calc(100vh - 90px); background: #000; }
+	button { position: absolute; padding: 14px 26px; border: 0; border-radius: 999px; background: #7fb0ff; color: #0e1120; font: 600 18px system-ui, sans-serif; cursor: pointer; }
+	button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+	[hidden] { display: none; }
+</style>
+</head>
+<body>
+<header>
+	<h1 id="title">IPerTV</h1>
+	<p id="note" role="status">Connecting…</p>
+</header>
+<main>
+	<video id="video" controls playsinline hidden></video>
+	<button id="play" hidden>Play</button>
+</main>
+<script src="hls.js"></script>
+<script>
+	const $ = (id) => document.getElementById(id);
+	const video = $('video');
+	let hls;
+	let loaded = false;
+
+	function load() {
+		loaded = true;
+		video.hidden = false;
+		if (window.Hls && Hls.isSupported()) {
+			hls?.destroy();
+			hls = new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 6 });
+			hls.on(Hls.Events.ERROR, (_, error) => {
+				if (!error.fatal) return;
+				if (error.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+				else loaded = false; // tried again at the next check
+			});
+			hls.loadSource('live.m3u8');
+			hls.attachMedia(video);
+		} else {
+			video.src = 'live.m3u8'; // iPhone
+		}
+		start();
+	}
+	// Browsers want a tap before they play sound.
+	const start = () => video.play().then(() => ($('play').hidden = true), (error) => ($('play').hidden = error.name !== 'NotAllowedError'));
+	$('play').onclick = start;
+	video.onplaying = () => ($('play').hidden = true);
+	video.onerror = () => (loaded = false);
+
+	async function check() {
+		try {
+			const response = await fetch('status', { signal: AbortSignal.timeout(5000) });
+			if (!response.ok) throw 0;
+			const { title, ready } = await response.json();
+			$('title').textContent = document.title = title ?? 'IPerTV';
+			$('note').textContent = !title ? 'Nothing is playing. Choose a channel on the Mac.' : ready ? 'Live from the Mac, a few seconds behind it' : 'Starting…';
+			if (title && ready && !loaded) load();
+		} catch {
+			$('note').textContent = "The Mac doesn't answer. Is IPerTV open, and sharing turned on?";
+		}
+		setTimeout(check, 2500);
+	}
+	check();
+</script>
+</body>
+</html>

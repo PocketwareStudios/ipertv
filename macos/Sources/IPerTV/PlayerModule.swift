@@ -41,7 +41,8 @@ final class PlayerModule: NativeModule, EngineDelegate {
 	let name = "player"
 	private weak var host: ModuleHost?
 	private lazy var system = SystemEngine()
-	private lazy var vlc = VLCEngine()
+	private let vlc: VLCEngine
+	private var stream: Stream?
 	private var engine: Engine?
 	private var id = 0
 	private var watchdog: Timer?
@@ -53,6 +54,19 @@ final class PlayerModule: NativeModule, EngineDelegate {
 	/// Servers that accept the connection and never send a playable stream give no error by themselves.
 	private static let startTimeout: TimeInterval = 20
 	private static let surfaceLabel = "Video player"
+
+	init(sharing: SharingModule) {
+		vlc = VLCEngine(sharing: sharing)
+		vlc.reload = { [weak self] in self?.reload() }
+	}
+
+	/// The same stream again, from where it is.
+	private func reload() {
+		guard let old = stream, let engine else { return }
+		let position = engine.time.map { $0.duration > 0 ? $0.position : 0 } ?? old.position
+		let stream = Stream(url: old.url, userAgent: old.userAgent, referrer: old.referrer, position: position)
+		leave { [weak self] in self?.start(engine, stream) }
+	}
 
 	func attach(to host: ModuleHost) {
 		self.host = host
@@ -105,6 +119,7 @@ final class PlayerModule: NativeModule, EngineDelegate {
 
 	private func start(_ next: Engine, _ stream: Stream) {
 		engine = next
+		self.stream = stream
 		next.delegate = self
 		report("loading")
 		watchdog = Timer.scheduledTimer(withTimeInterval: Self.startTimeout, repeats: false) { [weak self] _ in

@@ -30,6 +30,7 @@ node tools/mock-server.mjs        # a provider to try by hand: see the top of th
 - Plays HLS, MP4, MPEG-TS, MKV and most other formats, with a choice of audio and subtitle tracks.
 - Favorites and history across sources, full screen, light and dark.
 - Opens a stream in VLC, IINA or mpv when they're installed.
+- Sharing: the other devices of the house watch what the Mac plays, through its one connection to the provider.
 
 ## Not yet
 
@@ -49,6 +50,20 @@ version and checksum. If you give the app to others, the licence asks you to inc
 say that the app uses VLCKit and where its source is, and let people replace the framework
 (`IPerTV.app/Contents/Frameworks/VLCKit.framework`) with their own build.
 
+## Sharing
+
+Off until you start it, in the Sharing screen. Phones, tablets and computers open a page (there's a QR code); a TV opens the
+`.m3u8` address in VLC or a similar app. Everyone sees the channel chosen on the Mac, a few seconds later.
+
+- VLC's engine then plays everything, and writes a copy of the stream that the app cuts into HLS segments, kept in memory.
+  H.264 video is passed on untouched; the rest (HEVC, MPEG-2…) is converted by the Mac's video hardware, to 1080p at most.
+  The sound becomes stereo AAC. Subtitles aren't shared.
+- The address holds a random code and only private network addresses are answered, but it is plain HTTP: anyone on your
+  network who has the address can watch. It never shows the provider's address or password.
+- The Mac must stay awake with the app open. Check that your provider's terms allow it.
+
+The page plays the stream with [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0).
+
 ## How it's made
 
 | Path | What |
@@ -58,6 +73,7 @@ say that the app uses VLCKit and where its source is, and let people replace the
 | `src/views/` | The screens |
 | `src/selftest.ts` | The end-to-end test |
 | `macos/Sources/IPerTV/PlayerModule.swift` | The player, placed over the `<img alt="Video player">` in `Pane.svelte`; `SystemEngine.swift` is Apple's, `VLCEngine.swift` VLC's |
+| `macos/Sources/IPerTV/SharingModule.swift` | Sharing; `HLSSegmenter.swift` cuts the stream, `HLSStore.swift` keeps it, `ShareServer.swift` serves it, with the page in `macos/Resources/share.html` |
 | `macos/Sources/IPerTV/GuideModule.swift` | Downloads and reads XMLTV off the main thread |
 | `macos/Sources/IPerTV/StorageModule.swift` | JSON files in `~/Library/Application Support/com.pocketwarestudios.ipertv` |
 | `macos/Sources/IPerTV/RowClicks.swift` | Makes whole rows clickable (svelte-appkit only gives clicks to buttons) |
@@ -66,4 +82,4 @@ Passwords are stored in those JSON files, readable only by your user account, no
 
 ## License
 
-MIT, see [LICENSE](LICENSE). VLCKit, which the build downloads, is under the LGPL 2.1 (see [Two players](#two-players)).
+MIT, see [LICENSE](LICENSE). VLCKit, which the build downloads, is under the LGPL 2.1 (see [Two players](#two-players)), and hls.js under the Apache License 2.0.

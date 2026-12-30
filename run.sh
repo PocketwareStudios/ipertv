@@ -10,7 +10,7 @@ if [ ! -d ../svelte-appkit/packages/svelte-appkit ]; then
 	echo "svelte-appkit not found: clone https://github.com/PocketwareStudios/svelte-appkit next to this folder" >&2
 	exit 1
 fi
-[ -d node_modules ] || pnpm install
+[ -d node_modules/hls.js ] || pnpm install
 tools/fetch-vlckit.sh
 # The two builds don't depend on each other.
 pnpm build --logLevel warn &
@@ -24,6 +24,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 cp macos/Info.plist "$APP/Contents/"
 cp "$(swift build --package-path macos -c release --show-bin-path)/IPerTV" "$APP/Contents/MacOS/"
 cp dist/app.js macos/AppIcon.icns macos/vendor/VLCKit-LICENSE.txt "$APP/Contents/Resources/"
+cp macos/Resources/share.html node_modules/hls.js/dist/hls.light.min.js "$APP/Contents/Resources/"
+cp node_modules/hls.js/LICENSE "$APP/Contents/Resources/hls.js-LICENSE.txt"
 cp -R macos/vendor/VLCKit.xcframework/*/VLCKit.framework "$APP/Contents/Frameworks/"
 codesign --force --sign - "$APP" 2>/dev/null
 
@@ -39,7 +41,8 @@ case "$1" in
 	node tools/mock-server.mjs "$PORT" build/mock-media >"$DIR/server.log" 2>&1 &
 	SERVER=$!
 	trap 'kill $SERVER 2>/dev/null || true; wait $SERVER 2>/dev/null || true; rm -rf "$IPERTV_DATA_DIR"' EXIT
-	for _ in $(seq 50); do curl -sf "http://127.0.0.1:$PORT/ready" >/dev/null && break; sleep 0.2; done
+	# The first time, it makes its videos.
+	for _ in $(seq 600); do curl -sf "http://127.0.0.1:$PORT/ready" >/dev/null && break; sleep 0.2; done
 	export SELFTEST_SERVER="http://127.0.0.1:$PORT"
 	"$APP/Contents/MacOS/IPerTV" --self-test "$DIR"
 	# Again, on the data the first run saved.
