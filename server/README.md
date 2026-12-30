@@ -18,6 +18,9 @@ again: `node ~/.local/share/ipertv-server/server.mjs address`. The log: `journal
 
 - **TV plugged into the server:** open the address with `#tv` at the end, in a full-screen browser. Arrow keys and
   Enter choose a channel, which then fills the screen; Enter shows the list again, Escape goes back.
+  `server/deploy.sh user@host --tv` opens it there by itself, now and each time that user's desktop starts (needs Chrome
+  or Chromium, and automatic login to work without a keyboard). To stop that, on that computer:
+  `systemctl --user disable --now ipertv-tv`.
 - **TV with an app such as VLC:** the address with `live.m3u8` at the end.
 - **iPhone:** in Safari, Share → Add to Home Screen makes it look like an app. AirPlay works from the player.
 

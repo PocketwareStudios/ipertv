@@ -1,0 +1,21 @@
+[Unit]
+Description=IPerTV on the TV screen
+After=graphical-session.target ipertv.service
+PartOf=graphical-session.target
+
+[Service]
+# Waits for the server, and asks it for its address, which holds a code. Its own Chrome profile, so that sound may
+# start without a click.
+ExecStart=/bin/sh -c '\
+	page=$$(node "$$HOME/.local/share/ipertv-server/server.mjs" address | head -1 | sed "s|//[^:/]*|//127.0.0.1|"); \
+	until curl -sf -o /dev/null "$$page"; do sleep 1; done; \
+	for browser in google-chrome chromium chromium-browser; do command -v $$browser >/dev/null && break; done; \
+	exec $$browser --user-data-dir="$$HOME/.local/share/ipertv-tv" --no-first-run --no-default-browser-check \
+		--password-store=basic --hide-crash-restore-bubble $${WAYLAND_DISPLAY:+--ozone-platform=wayland} \
+		--autoplay-policy=no-user-gesture-required --start-fullscreen --app="$${page}#tv"'
+EnvironmentFile=-%h/.config/ipertv.env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
