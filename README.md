@@ -64,6 +64,11 @@ Off until you start it, in the Sharing screen. Phones, tablets and computers ope
 
 The page plays the stream with [hls.js](https://github.com/video-dev/hls.js) (Apache 2.0).
 
+### Without the Mac
+
+[`server/`](server/README.md) is the same idea for a Linux computer: it holds the connection, and the house chooses
+channels and watches in a browser.
+
 ## How it's made
 
 | Path | What |
@@ -71,6 +76,7 @@ The page plays the stream with [hls.js](https://github.com/video-dev/hls.js) (Ap
 | `docs/icon.svg` | The icon; `tools/make-icon.sh` turns it into `macos/AppIcon.icns` |
 | `src/lib/` | Playlist and Xtream parsing (no UI, unit tested), and `app.svelte.ts`, the app's state |
 | `src/views/` | The screens |
+| `server/` | The Linux server: `src/` (Node and ffmpeg) and `web/`, its page; it shares `src/lib/` with the app |
 | `src/selftest.ts` | The end-to-end test |
 | `macos/Sources/IPerTV/PlayerModule.swift` | The player, placed over the `<img alt="Video player">` in `Pane.svelte`; `SystemEngine.swift` is Apple's, `VLCEngine.swift` VLC's |
 | `macos/Sources/IPerTV/SharingModule.swift` | Sharing; `HLSSegmenter.swift` cuts the stream, `HLSStore.swift` keeps it, `ShareServer.swift` serves it, with the page in `macos/Resources/share.html` |

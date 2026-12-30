@@ -1,0 +1,15 @@
+[Unit]
+Description=IPerTV server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/env node %h/.local/share/ipertv-server/server.mjs
+# Settings, all optional: IPERTV_PORT, IPERTV_IDLE_SECONDS, IPERTV_FFMPEG
+EnvironmentFile=-%h/.config/ipertv.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

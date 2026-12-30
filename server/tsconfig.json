@@ -1,0 +1,5 @@
+{
+	"extends": "../tsconfig.json",
+	"compilerOptions": { "types": ["node", "vite/client"], "lib": ["es2023", "dom", "dom.iterable"] },
+	"include": ["src/**/*.ts", "web/**/*.ts", "web/**/*.svelte", "vite.config.ts", "../test/server*.test.ts"]
+}
