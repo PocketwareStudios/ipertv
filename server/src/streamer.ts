@@ -9,8 +9,8 @@ import { Segments } from './segments.ts';
 export interface Request {
 	/** Tells streams apart, to remember which ones have to be converted. */
 	id: string;
-	/** The addresses to try, in order. */
-	urls: string[];
+	/** The addresses to try, in order, or what asks for one each time it's opened. */
+	urls: (string | (() => Promise<string>))[];
 	userAgent?: string;
 	referrer?: string;
 	live: boolean;
@@ -138,10 +138,17 @@ export class Streamer {
 	}
 
 	/** Runs ffmpeg on an address until it ends. */
-	async #open(url: string, turn: number): Promise<{ seconds: number; why: string }> {
+	async #open(from: Request['urls'][number], turn: number): Promise<{ seconds: number; why: string }> {
 		this.#kill();
 		await this.#gone;
 		await this.#request!.after;
+		if (turn !== this.#turn) return { seconds: 0, why: '' };
+		let url: string;
+		try {
+			url = typeof from === 'string' ? from : await from();
+		} catch (error) {
+			return { seconds: 0, why: error instanceof TypeError ? "The provider doesn't answer." : (error as Error).message };
+		}
 		if (turn !== this.#turn) return { seconds: 0, why: '' };
 		const request = this.#request!;
 		const convert = converted.has(request.id);
@@ -225,7 +232,7 @@ export class Streamer {
 		clearInterval(timer);
 		await reading;
 		await this.#clean(prefix);
-		if (again && turn === this.#turn) return this.#open(url, turn);
+		if (again && turn === this.#turn) return this.#open(from, turn);
 		return { seconds, why: reason(log) };
 	}
 

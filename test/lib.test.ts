@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseM3U, splitHeaders } from '../src/lib/m3u.ts';
 import { attempts, candidates, externalUrl, resumeAt } from '../src/lib/playback.ts';
+import { addressIn, macAddress, portalRoot, scripts, toChannels } from '../src/lib/portal.ts';
 import { decodeBase64, serverUrl, toDetails, toItems, utf8 } from '../src/lib/xtream.ts';
 import { duration, shorten } from '../src/lib/format.ts';
 import { chooseGuides, countriesOf } from '../src/lib/guides.ts';
@@ -67,10 +68,10 @@ test('m3u: a large playlist parses quickly', () => {
 const source: Source = { id: 's', kind: 'xtream', name: 'S', url: 'http://h:80/', username: 'me@x', password: 'p/w' };
 const channel: Item = { id: 'live:7', kind: 'live', name: 'C', group: '', streamId: '7' };
 
-test('xtream: addresses', () => {
+test('xtream: addresses', async () => {
 	assert.equal(serverUrl(' h.tv:8080/player_api.php?username=a&password=b '), 'http://h.tv:8080');
 	assert.deepEqual(candidates(source, channel), ['http://h:80/live/me%40x/p%2Fw/7.m3u8', 'http://h:80/live/me%40x/p%2Fw/7.ts']);
-	assert.equal(externalUrl(source, { ...channel, kind: 'episode', ext: 'mkv' }), 'http://h:80/series/me%40x/p%2Fw/7.mkv');
+	assert.equal(await externalUrl(source, { ...channel, kind: 'episode', ext: 'mkv' }), 'http://h:80/series/me%40x/p%2Fw/7.mkv');
 });
 
 test('playlist links to an Xtream server try HLS first; others are left alone', () => {
@@ -123,4 +124,18 @@ test('resume and labels', () => {
 	assert.deepEqual([resumeAt(10, 100), resumeAt(50, 100), resumeAt(99, 100)], [0, 50, 0]);
 	assert.deepEqual([duration(65), duration(3700)], ['1:05', '1:01:40']);
 	assert.equal(shorten('abcdef', 4), 'abc…');
+});
+
+test('portal: addresses, MAC addresses and channels', () => {
+	for (const mac of ['00:1a:79:aa:bb:0c', ' 001A79AABB0C', '00-1A-79-AA-BB-0C']) assert.equal(macAddress(mac), '00:1A:79:AA:BB:0C');
+	for (const mac of ['', '00:1A:79', '00:1A:79:AA:BB:0G']) assert.equal(macAddress(mac), undefined);
+	for (const url of ['h:80/c/', 'http://h:80/c/index.html', 'http://h:80', 'http://h:80/portal.php?x=1']) assert.equal(portalRoot(url), 'http://h:80');
+	assert.equal(portalRoot('http://h/stalker_portal/server/load.php'), 'http://h/stalker_portal');
+	assert.equal(scripts('http://h/stalker_portal/c/')[0], 'http://h/stalker_portal/server/load.php');
+	assert.equal(scripts('http://h/c/')[0], 'http://h/portal.php');
+	assert.deepEqual(scripts('h/x/portal.php'), ['http://h/x/portal.php']);
+	assert.equal(addressIn('ffmpeg http://h/1?play_token=a'), 'http://h/1?play_token=a');
+	assert.equal(addressIn('file:///etc/passwd'), undefined);
+	const raw = [{ id: 5, name: 'Five', cmd: 'ffmpeg http://localhost/ch/5_', tv_genre_id: 2, logo: '5.png' }, { id: 6, name: 'No stream' }, null];
+	assert.deepEqual(toChannels(raw, new Map([['2', 'News']]), 'http://h').map((c) => [c.id, c.group, c.logo]), [['live:5', 'News', 'http://h/misc/logos/320/5.png']]);
 });

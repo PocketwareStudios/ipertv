@@ -1,3 +1,4 @@
+import { BOX_PLAYER, portalLink } from './portal.ts';
 import type { Item, Source } from './types.ts';
 import { streamUrls } from './xtream.ts';
 
@@ -5,7 +6,8 @@ import { streamUrls } from './xtream.ts';
 export type Engine = 'system' | 'vlc';
 
 export interface Attempt {
-	url: string;
+	/** Or what asks for it: a portal's addresses are for one use. */
+	url: string | (() => Promise<string>);
 	engine: Engine;
 }
 
@@ -14,6 +16,7 @@ const SYSTEM = /^https?:\/\/[^?#]+\.(m3u8|mp4|m4v|mov|mp3|m4a|aac)([?#]|$)/i;
 
 /** How to play an item: what to try, in order, until one works. Only VLC can share what it plays with other devices. */
 export function attempts(source: Source, item: Item, shared = false): Attempt[] {
+	if (source.kind === 'portal') return item.cmd ? [{ url: () => portalLink(source, item), engine: 'vlc' }] : [];
 	const urls = candidates(source, item);
 	if (shared) return urls.map((url) => ({ url, engine: 'vlc' }));
 	return urls.flatMap((url, i) => {
@@ -39,7 +42,11 @@ export function candidates(source: Source, item: Item): string[] {
 }
 
 /** The original stream, for other apps. */
-export const externalUrl = (source: Source, item: Item): string | undefined => candidates(source, item).at(-1);
+export const externalUrl = async (source: Source, item: Item): Promise<string | undefined> =>
+	source.kind === 'portal' ? portalLink(source, item) : candidates(source, item).at(-1);
+
+export const userAgentOf = (source: Source, item: Item): string | undefined =>
+	item.userAgent ?? source.userAgent ?? (source.kind === 'portal' ? BOX_PLAYER : undefined);
 
 /** Where to start: not at the very beginning, and not in the end credits. */
 export function resumeAt(position = 0, duration = 0): number {

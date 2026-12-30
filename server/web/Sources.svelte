@@ -5,6 +5,7 @@
 	let kind = $state('m3u-url');
 	let busy = $state(false);
 	let removing = $state('');
+	const KINDS: Record<string, string> = { 'm3u-url': 'Playlist link (M3U)', xtream: 'Xtream Codes', portal: 'Portal (MAC address)' };
 
 	async function add(event: SubmitEvent) {
 		event.preventDefault();
@@ -23,7 +24,7 @@
 	<div class="card bar">
 		<div class="grow">
 			<strong>{source.name}</strong>
-			<p class="dim">{source.kind === 'xtream' ? 'Xtream Codes' : 'Playlist link'}{source.active ? ' · in use' : ''}{source.allowed ? ` · the provider allows ${source.allowed} at once` : ''}</p>
+			<p class="dim">{KINDS[source.kind]}{source.active ? ' · in use' : ''}{source.allowed ? ` · the provider allows ${source.allowed} at once` : ''}</p>
 		</div>
 		<label class="limit"
 			>Channels at once
@@ -46,11 +47,14 @@
 
 <form class="card" onsubmit={add}>
 	<h2>Add a source</h2>
-	<label>Kind <select bind:value={kind}><option value="m3u-url">Playlist link (M3U)</option><option value="xtream">Xtream Codes</option></select></label>
-	<label>{kind === 'xtream' ? 'Server address' : 'Playlist address'} <input name="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="http://…" required /></label>
+	<label>Kind <select bind:value={kind}>{#each Object.entries(KINDS) as [value, label] (value)}<option {value}>{label}</option>{/each}</select></label>
+	<label>{kind === 'xtream' ? 'Server address' : kind === 'portal' ? 'Portal address' : 'Playlist address'} <input name="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="http://…" required /></label>
 	{#if kind === 'xtream'}
 		<label>Username <input name="username" autocapitalize="off" autocorrect="off" autocomplete="off" required /></label>
 		<label>Password <input name="password" type="password" autocomplete="off" required /></label>
+	{/if}
+	{#if kind === 'portal'}
+		<label>MAC address your provider has for you <input name="mac" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="00:1A:79:…" required /></label>
 	{/if}
 	<label>Name (optional) <input name="name" /></label>
 	<details>
@@ -59,5 +63,5 @@
 		<label>User-Agent <input name="userAgent" autocapitalize="off" /></label>
 	</details>
 	<button class="primary" disabled={busy}>{busy ? 'Adding…' : 'Add source'}</button>
-	<p class="dim">Kept on the server only: no device gets the address or the password back. Use sources you have the right to watch.</p>
+	<p class="dim">Kept on the server only: no device gets the address, the password or the MAC address back. Use sources you have the right to watch.</p>
 </form>

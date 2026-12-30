@@ -8,6 +8,9 @@ on the same channel share it. **Sources** has the number of channels at once for
 tells it; otherwise it's one until you change it. When all are taken, the page asks which one to change. While the TV
 app is open, a phone can also choose for the TV.
 
+**Portal logins:** with a portal address and a MAC address, use the MAC address your provider has for you. A portal usually
+keeps one session for each: a TV box with the same address and this server may cut each other off. Live TV only.
+
 ## Install
 
 The Linux computer needs Node 18 or newer, ffmpeg and systemd (on Debian or Ubuntu: `sudo apt install nodejs ffmpeg`).

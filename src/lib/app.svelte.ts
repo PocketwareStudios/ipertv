@@ -1,7 +1,8 @@
 import { keepScreenAwake } from 'svelte-appkit/device';
 import { parseM3U } from './m3u.ts';
 import { guide, player, readJSON, removeFile, sharing, writeJSON, type NowNext, type PlayerState, type Time, type Tracks } from './native.ts';
-import { attempts, externalUrl, resumeAt, type Attempt } from './playback.ts';
+import { attempts, externalUrl, resumeAt, userAgentOf, type Attempt } from './playback.ts';
+import { loadPortal, portalSchedule } from './portal.ts';
 import type { Catalog, Details, Item, Programme, Saved, Source } from './types.ts';
 import { guideUrl, loadCatalog, loadDetails, shortGuide, signIn } from './xtream.ts';
 
@@ -143,6 +144,7 @@ class App {
 
 	async #fetch(source: Source, fileText?: string): Promise<Catalog> {
 		if (source.kind === 'xtream') return loadCatalog(source);
+		if (source.kind === 'portal') return loadPortal(source);
 		if (source.kind === 'm3u-file') {
 			if (fileText === undefined) throw new Error('Add the file again to update it.');
 			return parseM3U(fileText);
@@ -258,7 +260,8 @@ class App {
 		const { source, item } = selected;
 		try {
 			let list = await guide.schedule(source.id, item);
-			if (!list.length && source.kind === 'xtream') list = (await shortGuide(source, item)).filter((p) => p.stop > Date.now());
+			const ask = source.kind === 'xtream' ? shortGuide : source.kind === 'portal' ? portalSchedule : undefined;
+			if (!list.length && ask) list = (await ask(source, item)).filter((p) => p.stop > Date.now());
 			if (this.selected === selected) this.schedule = list;
 		} catch (error) {
 			console.warn('guide:', messageOf(error));
@@ -306,11 +309,20 @@ class App {
 		}
 		this.playing = { source, item, from, id, now, rest, state: 'loading' };
 		void sharing.setTitle(item.name);
-		player
-			.load({ id, ...now, position: from, userAgent: item.userAgent ?? source.userAgent, referrer: item.referrer })
-			.catch((error) => {
-				if (this.playing?.id === id) this.playing = { ...this.playing, state: 'failed', message: messageOf(error) };
-			});
+		void this.#load(id, now, { position: from, userAgent: userAgentOf(source, item), referrer: item.referrer }).catch((error) => {
+			if (this.playing?.id === id) this.playing = { ...this.playing, state: 'failed', message: messageOf(error) };
+		});
+	}
+
+	async #load(id: number, { url, engine }: Attempt, how: { position: number; userAgent?: string; referrer?: string }) {
+		if (typeof url !== 'string') {
+			// What plays now gives its connection back first.
+			await player.stop();
+			if (this.playing?.id !== id) return;
+			url = await url();
+			if (this.playing?.id !== id) return;
+		}
+		await player.load({ id, url, engine, ...how });
 	}
 
 	stop() {
@@ -377,11 +389,11 @@ class App {
 	}
 
 	async openExternal(name: string, source: Source, item: Item) {
-		const url = externalUrl(source, item);
-		if (!url) return;
 		this.stop(); // many accounts allow one stream at a time
 		try {
-			await player.openExternal(name, { url, userAgent: item.userAgent ?? source.userAgent, referrer: item.referrer });
+			const url = await externalUrl(source, item);
+			if (!url) return;
+			await player.openExternal(name, { url, userAgent: userAgentOf(source, item), referrer: item.referrer });
 		} catch (error) {
 			this.detailsError = messageOf(error);
 		}

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { parseM3U } from '../../src/lib/m3u.ts';
+import { loadPortal, macAddress, portalGuide, portalRoot, portalSchedule } from '../../src/lib/portal.ts';
 import type { Catalog, Details, Item, Programme, Saved, Source as PlainSource } from '../../src/lib/types.ts';
 import { connections, guideUrl, loadCatalog, loadDetails, serverUrl, shortGuide } from '../../src/lib/xtream.ts';
 import { readJSON, removeFile, writeJSON } from './files.ts';
@@ -56,6 +57,7 @@ function loginOf(source: Source): Source | undefined {
 
 /** Sources with the same login share its connections. */
 export function accountOf(source: Source): string {
+	if (source.kind === 'portal') return `${portalRoot(source.url)} ${source.mac}`.toLowerCase();
 	const login = loginOf(source);
 	return login ? `${serverUrl(login.url)} ${login.username}`.toLowerCase() : source.id;
 }
@@ -132,12 +134,14 @@ export class Library {
 	/** Checks a new source by loading it, then saves and opens it. */
 	async add(input: Record<string, unknown>): Promise<string> {
 		const text = (name: string) => (typeof input[name] === 'string' ? (input[name] as string).trim() : '');
-		const kind = input.kind === 'xtream' ? 'xtream' : 'm3u-url';
+		const kind = input.kind === 'xtream' || input.kind === 'portal' ? input.kind : 'm3u-url';
+		const mac = macAddress(text('mac'));
 		let url = text('url');
 		if (!url) throw new UserError('Enter the address.');
 		url = kind === 'xtream' ? serverUrl(url) : /^https?:\/\//i.test(url) ? url : `http://${url}`;
 		if (!URL.canParse(url)) throw new UserError('This address is not valid.');
 		if (kind === 'xtream' && (!text('username') || !text('password'))) throw new UserError('Enter the username and the password.');
+		if (kind === 'portal' && !mac) throw new UserError('Enter the MAC address, like 00:1A:79:12:34:56.');
 		if (text('epgUrl') && !/^https?:\/\//i.test(text('epgUrl'))) throw new UserError("The TV guide's address is not valid.");
 		const source: Source = {
 			id: randomBytes(9).toString('base64url'),
@@ -145,6 +149,7 @@ export class Library {
 			name: text('name') || new URL(url).hostname,
 			url,
 			...(kind === 'xtream' && { username: text('username'), password: text('password') }),
+			...(kind === 'portal' && { mac }),
 			userAgent: text('userAgent') || undefined,
 			epgUrl: text('epgUrl') || undefined
 		};
@@ -193,6 +198,7 @@ export class Library {
 
 	async #fetch(source: Source): Promise<Catalog> {
 		if (source.kind === 'xtream') return loadCatalog(source);
+		if (source.kind === 'portal') return loadPortal(source);
 		const response = await fetch(source.url, { headers: source.userAgent ? { 'User-Agent': source.userAgent } : {}, signal: AbortSignal.timeout(120_000) });
 		if (!response.ok) throw new Error(`The server answered with error ${response.status}.`);
 		return parseM3U(await response.text());
@@ -247,9 +253,20 @@ export class Library {
 		const { source } = shelf;
 		const urls = source.epgUrl ? [source.epgUrl] : source.kind === 'xtream' ? [guideUrl(source)] : (shelf.catalog?.epgUrls ?? []);
 		shelf.guideAsked = Date.now();
-		if (!urls.length) return true;
+		const portal = source.kind === 'portal' && !urls.length;
+		if (!urls.length && !portal) return true;
 		const guide = new Guide();
 		let failed = false;
+		if (portal) {
+			try {
+				const programmes = await portalGuide(source);
+				for (const item of shelf.catalog?.live ?? []) guide.add(item, programmes.get(item.streamId!) ?? []);
+			} catch (error) {
+				failed = true;
+				console.warn(`TV guide of ${source.name}: ${messageOf(error)}`);
+			}
+			if (!current()) return true;
+		}
 		for (const url of urls) {
 			await guide.load(url, source.userAgent).catch((error) => {
 				failed = true;
@@ -349,8 +366,9 @@ export class Library {
 		const { source, item } = this.find(id);
 		if (item.kind === 'live') {
 			const schedule = this.#shelves.get(source.id)?.guide?.upcoming(item).slice(0, 40) ?? [];
-			if (schedule.length || source.kind !== 'xtream') return { schedule };
-			return { schedule: (await shortGuide(source, item).catch(() => [])).filter((p) => p.stop > Date.now()) };
+			const ask = source.kind === 'xtream' ? shortGuide : source.kind === 'portal' ? portalSchedule : undefined;
+			if (schedule.length || !ask) return { schedule };
+			return { schedule: (await ask(source, item).catch(() => [])).filter((p) => p.stop > Date.now()) };
 		}
 		if (source.kind !== 'xtream' || item.kind === 'episode') return {};
 		let details: Details;

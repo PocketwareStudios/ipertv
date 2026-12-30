@@ -23,7 +23,7 @@ node tools/mock-server.mjs        # a provider to try by hand: see the top of th
 
 ## What works
 
-- Sources: M3U link, M3U file, Xtream Codes; several at once, with a saved copy for a fast start or when offline.
+- Sources: M3U link, M3U file, Xtream Codes, Stalker / Ministra portal (MAC address, live TV only); several at once, with a saved copy for a fast start or when offline.
 - Live TV: groups, search, logos, what's on now, the channel's schedule (XMLTV, plain or gzip; Xtream's short guide).
   When a playlist declares more than five guides, those of its channels' countries are used.
 - Movies and series (Xtream): posters, details, seasons, resume, next episode.
@@ -35,7 +35,7 @@ node tools/mock-server.mjs        # a provider to try by hand: see the top of th
 ## Not yet
 
 - Picture in picture and AirPlay with VLC's engine (Apple's player has them).
-- Stalker / Ministra portals, catch-up, the multi-channel guide grid, search across sources, downloads, TMDB,
+- Movies and series of portals, portals that also ask for a username, catch-up, the multi-channel guide grid, search across sources, downloads, TMDB,
   parental lock, translations, backup, remote control.
 - iOS and Android: the Svelte code is shared, but the modules in `macos/` need a version for each.
 
@@ -74,7 +74,7 @@ channels and watches in a browser.
 | Path | What |
 | --- | --- |
 | `docs/icon.svg` | The icon; `tools/make-icon.sh` turns it into `macos/AppIcon.icns` |
-| `src/lib/` | Playlist and Xtream parsing (no UI, unit tested), and `app.svelte.ts`, the app's state |
+| `src/lib/` | Playlists, Xtream and portals (no UI, unit tested), and `app.svelte.ts`, the app's state |
 | `src/views/` | The screens |
 | `server/` | The Linux server: `src/` (Node and ffmpeg) and `web/`, its page; it shares `src/lib/` with the app |
 | `src/selftest.ts` | The end-to-end test |

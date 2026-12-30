@@ -9,7 +9,7 @@
 		"build": "vite build",
 		"build:server": "vite build --config server/vite.config.ts && vite build --config server/vite.config.ts --ssr src/main.ts",
 		"check": "svelte-check --tsconfig ./tsconfig.json && svelte-check --tsconfig ./server/tsconfig.json",
-		"test": "pnpm build:server --logLevel warn && node --test test/*.test.ts",
+		"test": "node tools/mock-server.mjs --media build/mock-media && pnpm build:server --logLevel warn && node --test test/*.test.ts",
 		"start": "./run.sh"
 	},
 	"dependencies": {

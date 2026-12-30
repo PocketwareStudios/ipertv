@@ -1,4 +1,4 @@
-import { attempts } from '../../src/lib/playback.ts';
+import { attempts, userAgentOf } from '../../src/lib/playback.ts';
 import type { Tools } from './ffmpeg.ts';
 import { accountOf, limitOf, UserError, type Entry, type Library } from './library.ts';
 import { Streamer } from './streamer.ts';
@@ -166,7 +166,7 @@ export class House {
 			.play({
 				id: this.#library.idOf(source, item),
 				urls: attempts(source, item, true).map((a) => a.url),
-				userAgent: item.userAgent ?? source.userAgent,
+				userAgent: userAgentOf(source, item),
 				referrer: item.referrer,
 				live: item.kind === 'live',
 				position,

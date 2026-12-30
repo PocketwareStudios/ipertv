@@ -1,6 +1,7 @@
 // A stand-in IPTV provider for the self-test and for trying the app by hand (needs ffmpeg):
-//   node tools/mock-server.mjs [port] [media folder]
+//   node tools/mock-server.mjs [port] [media folder]     (--media instead of a port only makes the videos)
 // Playlist: http://127.0.0.1:8791/playlist.m3u    Xtream Codes: http://127.0.0.1:8791, demo / demo
+// Portal: http://127.0.0.1:8791/stalker_portal/c/, 00:1A:79:00:00:01
 import { execFileSync } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -30,6 +31,8 @@ if (missing('hevc.ts')) // bigger than HD, in a format browsers don't play
 	ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=2560x1440:r=25:d=60', '-f', 'lavfi', '-i', 'sine=f=660:d=60',
 		'-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=50', '-pix_fmt', 'yuv420p', '-c:a', 'ac3', '-f', 'mpegts', 'hevc.ts');
 if (missing('poster.png')) ffmpeg('-f', 'lavfi', '-i', 'color=c=0x3366cc:s=120x180', '-frames:v', '1', 'poster.png');
+
+if (process.argv[2] === '--media') process.exit();
 
 const CHANNELS = 1200;
 const GROUPS = ['News', 'Sport', 'Films'];
@@ -75,6 +78,49 @@ function xtream(query) {
 	}
 }
 
+// ── A Stalker portal: a new handshake ends the session before, and an address works once ──
+const box = { token: '', known: false, links: new Map(), made: 0 };
+const portalChannels = ['Portal One', 'Portal HEVC', 'Portal Gone', ...Array.from({ length: 30 }, (_, i) => `Portal ${i + 4}`)]
+	.map((name, i) => ({ id: `${i + 1}`, name, cmd: `ffmpeg http://localhost/ch/${i + 1}_`, tv_genre_id: i % 2 ? '2' : 1, logo: i ? '' : 'one.png', xmltv_id: '' }));
+function portal(request, response, query) {
+	const send = (js) => response.end(JSON.stringify({ js }));
+	const mac = /mac=([^;]+)/.exec(request.headers.cookie ?? '')?.[1];
+	if (!/MAG200/.test(request.headers['user-agent'])) return response.writeHead(403).end();
+	const action = query.get('action');
+	if (action === 'handshake') {
+		Object.assign(box, { token: `T${++box.made}`, known: false });
+		return send({ token: box.token });
+	}
+	if (request.headers.authorization !== `Bearer ${box.token}`) return response.end('Authorization failed.');
+	if (action === 'get_profile') {
+		box.known = decodeURIComponent(mac) === '00:1A:79:00:00:01';
+		return send(box.known ? { id: 1, status: 0 } : { id: null, status: 1, msg: 'Unknown device' });
+	}
+	if (!box.known) return send([]);
+	const programmes = (n) => [-1, 0, 1].map((h) => {
+		const start = Math.floor(Date.now() / 3600e3 + h) * 3600;
+		return { name: `${h ? 'Later' : 'Portal now'} ${n}`, descr: '', start_timestamp: `${start}`, stop_timestamp: start + 3600 };
+	});
+	switch (action) {
+		case 'get_genres': return send([{ id: '*', title: 'All' }, { id: '1', title: 'Portal News' }, { id: '2', title: 'Portal Sport' }]);
+		case 'get_all_channels': return send(false); // some portals don't have it
+		case 'get_ordered_list': {
+			const from = (Number(query.get('p')) - 1) * 14;
+			return send({ total_items: `${portalChannels.length}`, max_page_items: 14, data: portalChannels.slice(from, from + 14) });
+		}
+		case 'get_epg_info': return send({ data: { 1: programmes(1) } });
+		case 'get_short_epg': return send(programmes(query.get('ch_id')));
+		case 'create_link': {
+			const id = /\/ch\/(\d+)_$/.exec(query.get('cmd'))?.[1];
+			if (id === '3') return send({ cmd: '', error: 'nothing_to_play' });
+			const key = `${++box.made}`;
+			box.links.set(key, id === '2' ? 'hevc.ts' : 'raw.ts');
+			return send({ cmd: `ffmpeg ${base}/portal-stream?play_token=${key}` });
+		}
+		default: return send([]);
+	}
+}
+
 function sendFile(request, response, name) {
 	const file = join(media, basename(name));
 	if (!existsSync(file)) return response.writeHead(404).end();
@@ -93,7 +139,7 @@ function sendFile(request, response, name) {
 }
 
 /** A live MPEG-TS stream: no length, no seeking. Counts the open ones: the playlist allows one, the Xtream account two. */
-const open = { playlist: 0, xtream: 0 };
+const open = { playlist: 0, xtream: 0, portal: 0 };
 function sendLive(response, file, account = 'playlist') {
 	if (++open[account] > (account === 'xtream' ? 2 : 1)) console.log(`TOO MANY STREAMS: ${open[account]} of ${account}`);
 	response.on('close', () => open[account]--);
@@ -108,6 +154,12 @@ createServer((request, response) => {
 	if (pathname === '/playlist.m3u') return response.end(playlist());
 	if (pathname === '/guides/epg_TV1.xml.gz' || pathname === '/xmltv.php') return response.end(guide());
 	if (pathname === '/player_api.php') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(xtream(searchParams)));
+	if (pathname === '/stalker_portal/server/load.php') return portal(request, response, searchParams);
+	if (pathname === '/portal-stream') {
+		const file = box.links.get(searchParams.get('play_token'));
+		box.links.delete(searchParams.get('play_token'));
+		return file && /MAG200/.test(request.headers['user-agent']) ? sendLive(response, file, 'portal') : response.writeHead(403).end();
+	}
 	if (pathname === '/raw') return sendLive(response, 'raw.ts');
 	if (/^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(response, 'raw.ts', 'xtream');
 	if (pathname === '/hevc') return sendLive(response, 'hevc.ts');

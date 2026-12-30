@@ -286,6 +286,29 @@ const steps = (server: string): [string, () => Promise<void>][] => [
 		expect(JSON.parse(await callNative<string>('storage', 'read', 'favorites')).length === 1, 'favorites were not saved');
 		const outside = await callNative('storage', 'read', '../secret').then(() => 'read', (e) => e.code);
 		expect(outside === 'bad-name', 'a file name can leave the folder');
+	}],
+	['14-portal', async () => {
+		await click('Sources');
+		await until('source kinds', () => pick('Xtream Codes', (o) => o.startsWith('Portal')) || pick('Playlist link', (o) => o.startsWith('Portal')));
+		await type('Portal address (http://…)', `${server}/stalker_portal/c/`);
+		await type('MAC address your provider has for you', '00:1A:79:00:00:02');
+		await type('Name (optional)', 'Mock portal');
+		drive('snapshot', '14-portal-form');
+		await click('Add source');
+		await shows('Unknown device');
+		await type('MAC address your provider has for you', '001a79000001');
+		await click('Add source');
+		await click('Portal One');
+		await plays('vlc');
+		await shows('"Portal now 1"');
+		await click('Portal 4'); // another address, for one use
+		await plays('vlc');
+		await click('Portal Gone');
+		await shows('gave no stream');
+		await click('Close');
+		// The next launch starts with the sources it had.
+		await app.remove(app.sources.find((s) => s.kind === 'portal')!);
+		await app.open(app.sources.find((s) => s.name === 'Mock Xtream')!);
 	}]
 ];
 

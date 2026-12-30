@@ -1,13 +1,15 @@
-export type SourceKind = 'm3u-url' | 'm3u-file' | 'xtream';
+export type SourceKind = 'm3u-url' | 'm3u-file' | 'xtream' | 'portal';
 
 export interface Source {
 	id: string;
 	kind: SourceKind;
 	name: string;
-	/** Playlist URL, or the Xtream server's address. Empty for a file. */
+	/** Playlist URL, or the address of the Xtream server or the portal. Empty for a file. */
 	url: string;
 	username?: string;
 	password?: string;
+	/** What a portal knows the subscriber by. */
+	mac?: string;
 	userAgent?: string;
 	/** An XMLTV guide to use instead of the one the source declares. */
 	epgUrl?: string;
@@ -24,6 +26,8 @@ export interface Item {
 	logo?: string;
 	url?: string;
 	streamId?: string;
+	/** What a portal wants to hear to give a channel's address. */
+	cmd?: string;
 	/** File extension of an Xtream movie or episode. */
 	ext?: string;
 	/** Channel id in the XMLTV guide. */

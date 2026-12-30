@@ -3,10 +3,11 @@
 	import { app, messageOf } from '../lib/app.svelte.ts';
 	import { shorten } from '../lib/format.ts';
 	import { color } from '../lib/theme.ts';
+	import { macAddress } from '../lib/portal.ts';
 	import type { Source, SourceKind } from '../lib/types.ts';
 	import { serverUrl, utf8 } from '../lib/xtream.ts';
 
-	const KINDS: Record<string, SourceKind> = { 'Playlist link (M3U)': 'm3u-url', 'Playlist file (M3U)': 'm3u-file', 'Xtream Codes': 'xtream' };
+	const KINDS: Record<string, SourceKind> = { 'Playlist link (M3U)': 'm3u-url', 'Playlist file (M3U)': 'm3u-file', 'Xtream Codes': 'xtream', 'Portal (MAC address)': 'portal' };
 	const LABELS = Object.keys(KINDS);
 
 	let label = $state(LABELS[0]);
@@ -14,6 +15,7 @@
 	let url = $state('');
 	let username = $state('');
 	let password = $state('');
+	let mac = $state('');
 	let userAgent = $state('');
 	let epgUrl = $state('');
 	let busy = $state(false);
@@ -41,6 +43,7 @@
 				address = kind === 'xtream' ? serverUrl(address) : /^https?:\/\//i.test(address) ? address : `http://${address}`;
 				fallback = hostOf(address);
 				if (kind === 'xtream' && (!username.trim() || !password)) throw new Error('Enter the username and the password.');
+				if (kind === 'portal' && !macAddress(mac)) throw new Error('Enter the MAC address, like 00:1A:79:12:34:56.');
 			}
 			const source: Source = {
 				id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
@@ -48,6 +51,7 @@
 				name: name.trim() || fallback,
 				url: address,
 				...(kind === 'xtream' && { username: username.trim(), password }),
+				...(kind === 'portal' && { mac: macAddress(mac) }),
 				userAgent: userAgent.trim() || undefined,
 				epgUrl: epgUrl.trim() || undefined
 			};
@@ -59,7 +63,7 @@
 		}
 	}
 
-	const KIND_NAME = { 'm3u-url': 'Playlist link', 'm3u-file': 'Playlist file', xtream: 'Xtream Codes' };
+	const KIND_NAME = { 'm3u-url': 'Playlist link', 'm3u-file': 'Playlist file', xtream: 'Xtream Codes', portal: 'Portal' };
 </script>
 
 <box gap={14} padding={20} grow background={color.panel}>
@@ -69,11 +73,14 @@
 			<text size={15} weight="semibold">Add a source</text>
 			<select options={LABELS} value={label} onchange={(e) => (label = e.currentTarget.value)}></select>
 			{#if kind !== 'm3u-file'}
-				<input placeholder={kind === 'xtream' ? 'Server address (http://…)' : 'Playlist address (http://…)'} value={url} oninput={(e) => (url = e.currentTarget.value)} />
+				<input placeholder={`${kind === 'xtream' ? 'Server' : kind === 'portal' ? 'Portal' : 'Playlist'} address (http://…)`} value={url} oninput={(e) => (url = e.currentTarget.value)} />
 			{/if}
 			{#if kind === 'xtream'}
 				<input placeholder="Username" value={username} oninput={(e) => (username = e.currentTarget.value)} />
 				<input placeholder="Password" type="password" value={password} oninput={(e) => (password = e.currentTarget.value)} />
+			{/if}
+			{#if kind === 'portal'}
+				<input placeholder="MAC address your provider has for you" value={mac} oninput={(e) => (mac = e.currentTarget.value)} />
 			{/if}
 			<input placeholder="Name (optional)" value={name} oninput={(e) => (name = e.currentTarget.value)} />
 			<input placeholder="TV guide address, XMLTV (optional)" value={epgUrl} oninput={(e) => (epgUrl = e.currentTarget.value)} />

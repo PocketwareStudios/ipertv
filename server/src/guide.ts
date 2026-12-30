@@ -122,6 +122,15 @@ export class Guide {
 		return xml.slice(end);
 	}
 
+	/** What a portal has of a channel. */
+	add(channel: { epgId?: string; streamId?: string; name: string }, programmes: Programme[]) {
+		const list = programmes.filter((p) => p.stop > this.#from && p.start < this.#to);
+		if (!list.length) return;
+		const id = channel.epgId?.toLowerCase() ?? `#${channel.streamId}`;
+		this.#programmes.set(id, list);
+		this.#names.set(normalized(channel.name), id);
+	}
+
 	finish() {
 		for (const list of this.#programmes.values()) list.sort((a, b) => a.start - b.start);
 	}
