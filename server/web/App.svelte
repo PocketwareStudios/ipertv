@@ -4,8 +4,9 @@
 	import List from './List.svelte';
 	import Player from './Player.svelte';
 	import Sources from './Sources.svelte';
+	import Tv from './Tv.svelte';
 
-	/** `#tv`: only the picture, for the screen the server is plugged into. */
+	/** `#tv`: the whole screen, used with arrow keys, for the TV the server is plugged into. */
 	const tv = location.hash === '#tv';
 	let tab = $state<Section | 'sources'>('live');
 	let opened = $state.raw<PublicItem | null>(null);
@@ -26,12 +27,38 @@
 
 	function open(item: PublicItem) {
 		opened = item.kind === 'live' ? null : item;
-		if (item.kind === 'live') void house.post('play', { id: item.id });
+		if (item.kind !== 'live') return;
+		house.picked++;
+		// On the TV, choosing what plays already goes back to its picture.
+		if (tv && s?.playing?.id === item.id && (s.status === 'playing' || s.status === 'starting')) return;
+		void house.post('play', { id: item.id });
+	}
+	/** Leaves a movie or series; false when there's nothing to leave. */
+	function back() {
+		if (!opened) return false;
+		opened = null;
+		return true;
 	}
 </script>
 
+{#snippet browse()}
+	<nav>
+		{#each tabs as t (t.id)}
+			<button aria-current={tab === t.id ? 'page' : undefined} onclick={() => { tab = t.id; opened = null; house.error = ''; }}>{t.label}</button>
+		{/each}
+	</nav>
+	{#if house.error || s?.error}<p class="error" role="alert">{house.error || s?.error}</p>{/if}
+	{#if tab === 'sources'}
+		<Sources onadded={() => (tab = 'live')} />
+	{:else if opened}
+		<Item item={opened} onclose={() => (opened = null)} />
+	{:else if s}
+		{#key tab}<List section={tab} {tv} onopen={open} />{/key}
+	{/if}
+{/snippet}
+
 {#if tv}
-	<Player tv />
+	<Tv {browse} {back} />
 {:else}
 	<main class:idle={!s?.playing}>
 		<section class="stage">
@@ -41,19 +68,7 @@
 			{/if}
 		</section>
 		<section class="browse">
-			<nav>
-				{#each tabs as t (t.id)}
-					<button aria-current={tab === t.id ? 'page' : undefined} onclick={() => { tab = t.id; opened = null; house.error = ''; }}>{t.label}</button>
-				{/each}
-			</nav>
-			{#if house.error || s?.error}<p class="error" role="alert">{house.error || s?.error}</p>{/if}
-			{#if tab === 'sources'}
-				<Sources onadded={() => (tab = 'live')} />
-			{:else if opened}
-				<Item item={opened} onclose={() => (opened = null)} />
-			{:else if s}
-				{#key tab}<List section={tab} onopen={open} />{/key}
-			{/if}
+			{@render browse()}
 		</section>
 	</main>
 {/if}

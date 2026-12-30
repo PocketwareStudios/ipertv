@@ -16,7 +16,8 @@ server/deploy.sh user@host    # also to update it later
 It installs into `~/.local/share/ipertv-server`, as a service of your user, and prints the address to open. To see it
 again: `node ~/.local/share/ipertv-server/server.mjs address`. The log: `journalctl --user -u ipertv`.
 
-- **TV plugged into the server:** open the address with `#tv` at the end, in a full-screen browser: only the picture.
+- **TV plugged into the server:** open the address with `#tv` at the end, in a full-screen browser. Arrow keys and
+  Enter choose a channel, which then fills the screen; Enter shows the list again, Escape goes back.
 - **TV with an app such as VLC:** the address with `live.m3u8` at the end.
 - **iPhone:** in Safari, Share → Add to Home Screen makes it look like an app. AirPlay works from the player.
 

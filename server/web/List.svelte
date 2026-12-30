@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { clock } from '../../src/lib/format.ts';
+	import { focusFirst } from './keys.ts';
 	import { get, house, type PublicItem, type Section } from './house.svelte.ts';
 
-	let { section, onopen }: { section: Section; onopen: (item: PublicItem) => void } = $props();
+	let { section, onopen, tv = false }: { section: Section; onopen: (item: PublicItem) => void; tv?: boolean } = $props();
 
 	let search = $state('');
 	let group = $state('');
@@ -23,6 +24,10 @@
 			items = offset ? [...items, ...page.items] : page.items;
 			total = page.total;
 			error = '';
+			if (tv && document.activeElement === document.body) {
+				await tick();
+				focusFirst(document);
+			}
 		} catch (e) {
 			if (turn === asked) error = (e as Error).message;
 		}

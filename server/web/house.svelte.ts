@@ -46,6 +46,8 @@ class House {
 	error = $state('');
 	/** Changes when lists have to be asked for again. */
 	version = $state(0);
+	/** Changes when a channel is chosen on this device. */
+	picked = $state(0);
 	#asked = 0;
 
 	constructor() {
