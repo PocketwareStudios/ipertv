@@ -7,6 +7,8 @@ import { Guide } from './guide.ts';
 
 const CATALOG_AGE = 12 * 3600_000;
 const GUIDE_AGE = 6 * 3600_000;
+/** Seconds before each new try. */
+const GUIDE_RETRIES = [5, 30, 120, 600];
 const PAGE = 60;
 
 export class UserError extends Error {}
@@ -157,17 +159,30 @@ export class Library {
 			}
 		}
 		this.loading = false;
-		if (guide || Date.now() - this.#guideAsked > GUIDE_AGE) await this.#loadGuide(source, current);
+		if (guide || Date.now() - this.#guideAsked > GUIDE_AGE) {
+			// When the computer starts, the network may come after us.
+			for (const seconds of GUIDE_RETRIES) {
+				if ((await this.#loadGuide(source, current)) || !current()) return;
+				await new Promise((resolve) => setTimeout(resolve, seconds * 1000).unref());
+				if (!current()) return;
+			}
+			await this.#loadGuide(source, current);
+		}
 	}
 
-	async #loadGuide(source: Source, current: () => boolean) {
+	/** False when it's worth another try. */
+	async #loadGuide(source: Source, current: () => boolean): Promise<boolean> {
 		const urls = source.epgUrl ? [source.epgUrl] : source.kind === 'xtream' ? [guideUrl(source)] : (this.#catalog?.epgUrls ?? []);
 		this.#guideAsked = Date.now();
-		if (!urls.length) return;
+		if (!urls.length) return true;
 		const guide = new Guide();
+		let failed = false;
 		for (const url of urls) {
-			await guide.load(url, source.userAgent).catch((error) => console.warn(`TV guide of ${source.name}: ${messageOf(error)}`));
-			if (!current()) return;
+			await guide.load(url, source.userAgent).catch((error) => {
+				failed = true;
+				console.warn(`TV guide of ${source.name}: ${messageOf(error)}`);
+			});
+			if (!current()) return true;
 		}
 		guide.finish();
 		if (guide.channels) {
@@ -175,6 +190,7 @@ export class Library {
 			this.guideAt = Date.now();
 		}
 		console.log(`TV guide of ${source.name}: ${guide.channels} channels`);
+		return guide.channels > 0 || !failed;
 	}
 
 	#refreshWhenOld() {
