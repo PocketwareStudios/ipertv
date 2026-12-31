@@ -17,7 +17,7 @@ VLC's engine from VideoLAN (88 MB).
 ```sh
 ./run.sh                          # build build/IPerTV.app and open it
 ./run.sh --self-test /tmp/check   # drive the app against a mock provider (needs ffmpeg), save snapshots
-pnpm check && pnpm test           # types, unit tests
+pnpm check && pnpm test           # types, unit tests, the server and its page (in Chrome or Chromium, when there is one)
 node tools/mock-server.mjs        # a provider to try by hand: see the top of the file
 ```
 
