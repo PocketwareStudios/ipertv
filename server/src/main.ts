@@ -69,6 +69,7 @@ function state(me: Device, on: Device, sourceId?: string, busy?: Busy) {
 		status: streamer?.status ?? 'idle',
 		message: streamer?.message || on.message,
 		ready: streamer?.ready ?? false,
+		last: streamer?.segments.last ?? 0,
 		/** Where the picture is. */
 		stream: stream?.id,
 		/** Changes when a player has to start over. */

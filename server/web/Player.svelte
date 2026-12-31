@@ -68,16 +68,21 @@
 		return unload;
 	});
 
-	/** Starts over when the picture has stood still for a while, though it was not paused. */
+	/**
+	 * Starts over when the picture has stood still for a while, though it was not paused. Not before the server has
+	 * more to show: that would only play the last seconds again.
+	 */
 	let failed = false;
 	let last = 0;
 	let still = 0;
+	let shown = 0;
 	$effect(() => {
 		const timer = setInterval(() => {
 			const stuck = ready && s?.status === 'playing' && !blocked && !video.paused && video.currentTime === last;
 			last = video.currentTime;
 			still = stuck || failed ? still + 1 : 0;
-			if (still >= 4 && ready) {
+			if (!still) shown = s?.last ?? 0;
+			if (still >= 4 && ready && (failed || s!.last >= shown + 2)) {
 				still = 0;
 				load();
 			}

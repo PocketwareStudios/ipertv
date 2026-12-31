@@ -15,6 +15,8 @@ export interface HouseState {
 	status: 'idle' | 'starting' | 'playing' | 'ended' | 'failed';
 	message: string;
 	ready: boolean;
+	/** The number of the latest segment. */
+	last: number;
 	stream?: number;
 	run: string;
 	position: number;

@@ -39,7 +39,7 @@ if (process.argv[2] === '--media') process.exit();
 
 const CHANNELS = 1200;
 const GROUPS = ['News', 'Sport', 'Films'];
-const channels = Array.from({ length: CHANNELS }, (_, i) => ({ n: i + 1, name: i === 1 ? 'Broken' : i === 2 ? 'Raw TS' : i === 5 ? 'HEVC' : i === 8 ? 'Late sound' : i === 10 ? 'Apart' : `Channel ${i + 1}`, group: GROUPS[i % 3] }));
+const channels = Array.from({ length: CHANNELS }, (_, i) => ({ n: i + 1, name: i === 1 ? 'Broken' : i === 2 ? 'Raw TS' : i === 5 ? 'HEVC' : i === 8 ? 'Late sound' : i === 10 ? 'Apart' : i === 12 ? 'Breaks' : `Channel ${i + 1}`, group: GROUPS[i % 3] }));
 
 function guide() {
 	const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
@@ -60,7 +60,7 @@ const playlist = () =>
 	[`#EXTM3U x-tvg-url="${['ALL_SOURCES1', 'CA1', 'DE1', 'FR1', 'TV1', 'UK1', 'US1'].map((n) => `${base}/guides/epg_${n}.xml.gz`).join(', ')}"`]
 		.concat(channels.flatMap((c) => [
 			`#EXTINF:-1 tvg-id="ch${c.n}.tv" tvg-logo="${base}/media/poster.png" group-title="${c.group}",${c.name}`,
-			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : c.name === 'HEVC' ? `${base}/hevc` : c.name === 'Late sound' ? `${base}/late` : c.name === 'Apart' ? `${base}/apart.m3u8` : `${base}/media/live.m3u8?c=${c.n}`
+			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : c.name === 'HEVC' ? `${base}/hevc` : c.name === 'Late sound' ? `${base}/late` : c.name === 'Apart' ? `${base}/apart.m3u8` : c.name === 'Breaks' ? `${base}/breaks.m3u8` : `${base}/media/live.m3u8?c=${c.n}`
 		])).join('\n');
 
 function xtream(query) {
@@ -151,9 +151,26 @@ function sendLive(response, file, account = 'playlist') {
 	createReadStream(join(media, file)).on('error', () => response.destroy()).pipe(response);
 }
 
+/**
+ * A channel with its sound apart and an ad every 12 seconds, at which both start new clocks: 4 s pieces, one more each
+ * 4 s. The sound's numbers are one behind.
+ */
+const opened = Date.now();
+function breaks(name) {
+	const latest = 6 + Math.floor((Date.now() - opened) / 4000);
+	const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:4', `#EXT-X-MEDIA-SEQUENCE:${latest - (name === 'sound' ? 5 : 4)}`, `#EXT-X-DISCONTINUITY-SEQUENCE:${Math.floor((latest - 4) / 3)}`];
+	for (let n = latest - 4; n <= latest; n++) {
+		if (n % 3 === 0 && n > latest - 4) lines.push('#EXT-X-DISCONTINUITY');
+		// The film goes on, from 0 to 80 s; the ad is always the same.
+		const piece = Math.floor(n / 3) % 2 ? n % 3 : 3 + (n % 15);
+		lines.push(`#EXT-X-PROGRAM-DATE-TIME:${new Date(opened + (n - 6) * 4000).toISOString()}`, '#EXTINF:4,', `/media/${name}${String(piece).padStart(3, '0')}.ts?n=${n}`);
+	}
+	return lines.join('\n') + '\n';
+}
+
 createServer((request, response) => {
 	const { pathname, searchParams } = new URL(request.url, base);
-	console.log(request.method, pathname, searchParams.get('action') ?? '');
+	console.log(request.method, pathname + (searchParams.has('n') ? `?n=${searchParams.get('n')}` : ''), searchParams.get('action') ?? '');
 	if (pathname === '/ready') return response.end('ok');
 	if (pathname === '/playlist.m3u') return response.end(playlist());
 	if (pathname === '/guides/epg_TV1.xml.gz' || pathname === '/xmltv.php') return response.end(guide());
@@ -168,6 +185,9 @@ createServer((request, response) => {
 	if (/^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(response, 'raw.ts', 'xtream');
 	if (pathname === '/apart.m3u8')
 		return response.end('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="One",DEFAULT=YES,URI="/media/sound.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="a"\n/picture.m3u8\n');
+	if (pathname === '/breaks.m3u8')
+		return response.end('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="One",DEFAULT=YES,URI="/breaks-sound.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="a"\n/breaks-seg.m3u8\n');
+	if (/^\/breaks-(seg|sound)\.m3u8$/.test(pathname)) return response.end(breaks(pathname.slice(8, -5)));
 	if (pathname === '/picture.m3u8') return failures-- > 0 ? response.writeHead(503).end() : response.writeHead(302, { Location: '/media/live.m3u8' }).end();
 	if (pathname === '/late') return sendLive(response, 'late.ts');
 	if (pathname === '/hevc') return sendLive(response, 'hevc.ts');

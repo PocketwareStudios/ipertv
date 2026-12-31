@@ -83,16 +83,23 @@ test('a channel plays from one start, without going back', { skip: !chrome && 'n
 	assert.ok(added.ok);
 
 	const page = await open(base, recorder);
-	const button = `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Raw TS'))`;
-	await until('the list', () => page(`!!${button}`));
-	await page(`${button}.click()`);
-	await until('the picture', () => page('seen.time > 0.5'));
+	// The second one has ads, with a break every 12 seconds.
+	for (const name of ['Raw TS', 'Breaks']) {
+		const button = `[...document.querySelectorAll('button')].find((b) => b.textContent.includes('${name}'))`;
+		await until('the list', () => page(`!!${button}`));
+		await page(`${button}.click()`);
+		await until('the channel', async () => { const s = (await (await fetch(`${base}api/state`)).json()) as any; return s.others.some((o: any) => o.item.name === name); });
+		await until('the picture', () => page(`!document.querySelector('.over') && document.querySelector('video').currentTime > 0.5`));
+		await sleep(1000);
 
-	const from = await page('({ ...seen })');
-	await sleep(WATCH);
-	const to = await page('({ ...seen })');
-	assert.ok(to.states - from.states >= 3, `only ${to.states - from.states} states: too few to tell`);
-	assert.equal(to.starts, 1, `the player started ${to.starts} times`);
-	assert.deepEqual(to.back, [], 'it went back');
-	assert.ok(to.time - from.time > WATCH / 1000 / 2, `${(to.time - from.time).toFixed(1)} s played in ${WATCH / 1000} s`);
+		await page('seen.back = []');
+		const from = await page('({ ...seen })');
+		await sleep(WATCH);
+		const to = await page('({ ...seen })');
+		assert.ok(to.states - from.states >= 3, `only ${to.states - from.states} states: too few to tell`);
+		if (name === 'Raw TS') assert.equal(to.starts, 1, `the player started ${to.starts} times`);
+		assert.equal(to.starts, from.starts, `${name}: the player started again`);
+		assert.deepEqual(to.back, [], `${name} went back`);
+		assert.ok(to.time - from.time > WATCH / 1000 / 2, `${name}: ${(to.time - from.time).toFixed(1)} s played in ${WATCH / 1000} s`);
+	}
 });

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Apart } from './apart.ts';
 import { BITRATE, FFMPEG, readInput, reason, type Input, type Tools } from './ffmpeg.ts';
 import { hasSound, Segments } from './segments.ts';
 
@@ -29,6 +30,8 @@ const START_TIMEOUT = 25_000;
 const STALL_TIMEOUT = 20_000;
 /** How far ahead of the clock a stream may be read, in seconds. */
 const LEAD = 10;
+/** The same for a channel that is read in parts: what it has at the start is taken at once. */
+const PART_LEAD = 20;
 const RETRIES = 5;
 /** How long to wait for a sound that comes after the picture, in seconds of the stream. */
 const SILENCE = 12;
@@ -92,9 +95,12 @@ export class Streamer {
 		let started = false;
 		for (const url of request.urls) {
 			// A live stream that breaks off is opened again; it's given up when that keeps failing.
+			const apart = await this.#apart(url, turn);
+			if (turn !== this.#turn) return apart?.close();
+			this.segments.wanted = apart ? 3 : 2;
 			for (let failures = 0; failures <= RETRIES; ) {
-				const result = await this.#open(url, turn);
-				if (turn !== this.#turn) return;
+				const result = await this.#open(apart ? () => apart.next(() => turn === this.#turn) : url, turn, !!apart);
+				if (turn !== this.#turn) return apart?.close();
 				if (result.seconds > 0) started = true;
 				if (started && !request.live) {
 					// Half a movie isn't the end of it.
@@ -105,15 +111,31 @@ export class Streamer {
 					return;
 				}
 				why = result.why;
+				// The end of an ad, or of what came before it: the next part follows right away.
+				if (apart?.played(result.seconds)) {
+					failures = 0;
+					continue;
+				}
 				if (!started) break;
 				failures = result.seconds > 10 ? 0 : failures + 1;
 				await new Promise((resolve) => setTimeout(resolve, 1000 * failures));
-				if (turn !== this.#turn) return;
+				if (turn !== this.#turn) return apart?.close();
 			}
+			apart?.close();
 			if (started) break;
 		}
 		this.status = 'failed';
 		this.message = started ? 'The stream stopped.' : why;
+	}
+
+	/** Reads the lists of a channel that sends its sound apart: ffmpeg loses its way in them at each ad. */
+	async #apart(url: Request['urls'][number], turn: number): Promise<Apart | undefined> {
+		const { live, after, userAgent, referrer } = this.#request!;
+		if (!live || typeof url !== 'string') return undefined;
+		this.#kill();
+		await this.#gone;
+		await after;
+		return turn === this.#turn ? Apart.open(url, userAgent, referrer) : undefined;
 	}
 
 	/** The whole length, in seconds; 0 when it isn't known. */
@@ -140,7 +162,7 @@ export class Streamer {
 	}
 
 	/** Runs ffmpeg on an address until it ends. */
-	async #open(from: Request['urls'][number], turn: number, halves = 0): Promise<{ seconds: number; why: string }> {
+	async #open(from: Request['urls'][number], turn: number, part = false, halves = 0): Promise<{ seconds: number; why: string }> {
 		this.#kill();
 		await this.#gone;
 		await this.#request!.after;
@@ -155,7 +177,7 @@ export class Streamer {
 		const request = this.#request!;
 		const convert = converted.has(request.id);
 		const prefix = `${++this.#files}-`;
-		const child = spawn(FFMPEG, this.#arguments(url, request, convert, prefix), { cwd: this.#dir, stdio: ['ignore', 'pipe', 'pipe'] });
+		const child = spawn(FFMPEG, this.#arguments(url, request, convert, prefix, part), { cwd: this.#dir, stdio: ['ignore', 'pipe', 'pipe'] });
 		this.#child = child;
 
 		let log = '';
@@ -207,7 +229,7 @@ export class Streamer {
 					if (!data?.length || !(duration > 0) || !mine()) return;
 					latest = Date.now();
 					// Browsers choose how to play from the first segment: without sound, they'd fail when it comes.
-					if (first && request.live && input?.video && input.audio.length && silent < SILENCE && !hasSound(data)) {
+					if (!this.#read && request.live && input?.video && input.audio.length && silent < SILENCE && !hasSound(data)) {
 						silent += duration;
 						return;
 					}
@@ -221,6 +243,7 @@ export class Streamer {
 			}
 		});
 
+		const most = part ? PART_LEAD : LEAD;
 		const timer = setInterval(() => {
 			const now = Date.now();
 			if (!paused && now - latest > (seconds ? STALL_TIMEOUT : START_TIMEOUT)) {
@@ -232,8 +255,8 @@ export class Streamer {
 			// Some servers send a stream faster than it plays. Never counts as behind: after a hiccup, it may catch up.
 			const lead = seconds - (now - began) / 1000;
 			if (lead < 0) began = now - seconds * 1000;
-			if (lead > LEAD !== paused && (lead > LEAD || lead < LEAD - 2)) {
-				paused = lead > LEAD;
+			if (lead > most !== paused && (lead > most || lead < most - 2)) {
+				paused = lead > most;
 				child.kill(paused ? 'SIGSTOP' : 'SIGCONT');
 				latest = now;
 			}
@@ -247,7 +270,7 @@ export class Streamer {
 		clearInterval(timer);
 		await reading;
 		await this.#clean(prefix);
-		if (again && turn === this.#turn) return this.#open(from, turn, halves);
+		if (again && turn === this.#turn) return this.#open(from, turn, part, halves);
 		return { seconds, why: reason(log) };
 	}
 
@@ -256,12 +279,13 @@ export class Streamer {
 		await Promise.all(names.filter((n) => n.startsWith(prefix)).map((n) => rm(join(this.#dir, n), { force: true })));
 	}
 
-	#arguments(url: string, request: Request, convert: boolean, prefix: string): string[] {
+	#arguments(url: string, request: Request, convert: boolean, prefix: string, part: boolean): string[] {
 		const { encoder, readrate, burst } = this.#tools;
 		const http = /^https?:/i.test(url);
 		const args = ['-hide_banner', '-nostdin', '-nostats'];
 		if (convert) args.push(...encoder.input);
-		if (readrate) args.push('-readrate', '1.5', ...(burst ? ['-readrate_initial_burst', '8'] : []));
+		// Not for a part: its list only has the latest pieces, and some versions of ffmpeg are slow from the start.
+		if (readrate && !part) args.push('-readrate', '1.5', ...(burst ? ['-readrate_initial_burst', '8'] : []));
 		else if (!request.live) args.push('-re');
 		if (http) {
 			args.push('-rw_timeout', '15000000');
@@ -269,6 +293,7 @@ export class Streamer {
 			if (request.referrer) args.push('-referer', request.referrer);
 		}
 		if (request.position > 0) args.push('-ss', String(request.position));
+		if (part) args.push('-live_start_index', '0');
 		// A playlist may name anything: network streams only, never a file of this computer.
 		args.push('-protocol_whitelist', 'http,https,tcp,tls,crypto,data,rtmp,rtmps,rtp,rtsp,udp,srt', '-i', url);
 		if (request.audio !== undefined) {

@@ -51,14 +51,22 @@ export class Segments {
 		return this.#list.find((s) => s.number === number)?.data;
 	}
 
+	/** The number of the latest one. */
+	get last(): number {
+		return this.#next - 1;
+	}
+
 	/** Seconds that can be played of the current channel. */
 	get buffered(): number {
 		return this.#replace ? 0 : this.#list.reduce((sum, s) => sum + s.duration, 0);
 	}
 
-	/** Enough to start with: two segments, as the next may come a little late, or ten seconds of long ones. */
+	/** How many to start with, as the next may come a little late. */
+	wanted = 2;
+
+	/** Enough to start with: as many segments as wanted, or five seconds for each when they're longer. */
 	get enough(): boolean {
-		return this.buffered >= Math.min(10, Math.max(3.5, 2 * Math.max(0, ...this.#list.map((s) => s.duration))) - 0.1);
+		return this.buffered >= Math.min(5 * this.wanted, Math.max(3.5, this.wanted * Math.max(0, ...this.#list.map((s) => s.duration))) - 0.1);
 	}
 
 	get playlist(): string | undefined {
