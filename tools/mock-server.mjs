@@ -27,6 +27,9 @@ if (missing('movie.mkv')) {
 	ffmpeg('-i', 'movie.mp4', '-i', 'subtitles.srt', '-map', '0:v', '-map', '0:a', '-map', '0:a', '-map', '1', '-c', 'copy', '-c:s', 'srt',
 		'-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fra', '-disposition:s:0', '0', 'movie.mkv');
 }
+if (missing('late.ts')) // as channels that send the sound apart: it comes a few seconds after the picture
+	ffmpeg('-i', 'movie.mp4', '-itsoffset', '5', '-i', 'movie.mp4', '-map', '0:v', '-map', '1:a', '-c', 'copy', '-f', 'mpegts', 'late.ts');
+if (missing('sound.m3u8')) ffmpeg('-i', 'movie.mp4', '-map', '0:a', '-c', 'copy', '-f', 'hls', '-hls_time', '4', '-hls_list_size', '0', '-hls_segment_filename', 'sound%03d.ts', 'sound.m3u8');
 if (missing('hevc.ts')) // bigger than HD, in a format browsers don't play
 	ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=2560x1440:r=25:d=60', '-f', 'lavfi', '-i', 'sine=f=660:d=60',
 		'-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=50', '-pix_fmt', 'yuv420p', '-c:a', 'ac3', '-f', 'mpegts', 'hevc.ts');
@@ -36,7 +39,7 @@ if (process.argv[2] === '--media') process.exit();
 
 const CHANNELS = 1200;
 const GROUPS = ['News', 'Sport', 'Films'];
-const channels = Array.from({ length: CHANNELS }, (_, i) => ({ n: i + 1, name: i === 1 ? 'Broken' : i === 2 ? 'Raw TS' : i === 5 ? 'HEVC' : `Channel ${i + 1}`, group: GROUPS[i % 3] }));
+const channels = Array.from({ length: CHANNELS }, (_, i) => ({ n: i + 1, name: i === 1 ? 'Broken' : i === 2 ? 'Raw TS' : i === 5 ? 'HEVC' : i === 8 ? 'Late sound' : i === 10 ? 'Apart' : `Channel ${i + 1}`, group: GROUPS[i % 3] }));
 
 function guide() {
 	const stamp = (ms) => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14) + ' +0000';
@@ -57,7 +60,7 @@ const playlist = () =>
 	[`#EXTM3U x-tvg-url="${['ALL_SOURCES1', 'CA1', 'DE1', 'FR1', 'TV1', 'UK1', 'US1'].map((n) => `${base}/guides/epg_${n}.xml.gz`).join(', ')}"`]
 		.concat(channels.flatMap((c) => [
 			`#EXTINF:-1 tvg-id="ch${c.n}.tv" tvg-logo="${base}/media/poster.png" group-title="${c.group}",${c.name}`,
-			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : c.name === 'HEVC' ? `${base}/hevc` : `${base}/media/live.m3u8?c=${c.n}`
+			c.name === 'Broken' ? `${base}/nowhere.m3u8` : c.name === 'Raw TS' ? `${base}/raw` : c.name === 'HEVC' ? `${base}/hevc` : c.name === 'Late sound' ? `${base}/late` : c.name === 'Apart' ? `${base}/apart.m3u8` : `${base}/media/live.m3u8?c=${c.n}`
 		])).join('\n');
 
 function xtream(query) {
@@ -139,6 +142,7 @@ function sendFile(request, response, name) {
 }
 
 /** A live MPEG-TS stream: no length, no seeking. Counts the open ones: the playlist allows one, the Xtream account two. */
+let failures = 1;
 const open = { playlist: 0, xtream: 0, portal: 0 };
 function sendLive(response, file, account = 'playlist') {
 	if (++open[account] > (account === 'xtream' ? 2 : 1)) console.log(`TOO MANY STREAMS: ${open[account]} of ${account}`);
@@ -162,6 +166,10 @@ createServer((request, response) => {
 	}
 	if (pathname === '/raw') return sendLive(response, 'raw.ts');
 	if (/^\/live\/demo\/demo\/\d+\.ts$/.test(pathname)) return sendLive(response, 'raw.ts', 'xtream');
+	if (pathname === '/apart.m3u8')
+		return response.end('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="One",DEFAULT=YES,URI="/media/sound.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=900000,AUDIO="a"\n/picture.m3u8\n');
+	if (pathname === '/picture.m3u8') return failures-- > 0 ? response.writeHead(503).end() : response.writeHead(302, { Location: '/media/live.m3u8' }).end();
+	if (pathname === '/late') return sendLive(response, 'late.ts');
 	if (pathname === '/hevc') return sendLive(response, 'hevc.ts');
 	if (/^\/live\/demo\/demo\/[234]\.m3u8$/.test(pathname)) return response.writeHead(404).end();
 	if (/^\/live\/demo\/demo\/\d+\.m3u8$/.test(pathname)) return response.writeHead(302, { Location: '/media/live.m3u8' }).end();

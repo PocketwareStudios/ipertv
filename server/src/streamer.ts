@@ -4,7 +4,7 @@ import { readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BITRATE, FFMPEG, readInput, reason, type Input, type Tools } from './ffmpeg.ts';
-import { Segments } from './segments.ts';
+import { hasSound, Segments } from './segments.ts';
 
 export interface Request {
 	/** Tells streams apart, to remember which ones have to be converted. */
@@ -30,6 +30,8 @@ const STALL_TIMEOUT = 20_000;
 /** How far ahead of the clock a stream may be read, in seconds. */
 const LEAD = 10;
 const RETRIES = 5;
+/** How long to wait for a sound that comes after the picture, in seconds of the stream. */
+const SILENCE = 12;
 
 /** The streams that browsers can't play as they are. */
 const converted = new Set<string>();
@@ -74,7 +76,7 @@ export class Streamer {
 		return this.#request?.audio ?? this.input?.audio[0]?.index;
 	}
 	get ready(): boolean {
-		return this.status === 'ended' || (this.status === 'playing' && this.segments.buffered >= 3.5);
+		return this.status === 'ended' || (this.status === 'playing' && this.segments.enough);
 	}
 
 	async play(request: Request) {
@@ -138,7 +140,7 @@ export class Streamer {
 	}
 
 	/** Runs ffmpeg on an address until it ends. */
-	async #open(from: Request['urls'][number], turn: number): Promise<{ seconds: number; why: string }> {
+	async #open(from: Request['urls'][number], turn: number, halves = 0): Promise<{ seconds: number; why: string }> {
 		this.#kill();
 		await this.#gone;
 		await this.#request!.after;
@@ -163,6 +165,7 @@ export class Streamer {
 		let first = true;
 		let seconds = 0;
 		let began = 0;
+		let silent = 0;
 		let latest = Date.now();
 		const mine = () => turn === this.#turn && !again;
 
@@ -173,6 +176,13 @@ export class Streamer {
 			if (!input || !mine()) return;
 			if (input.video && !input.video.playable && !convert) {
 				converted.add(request.id);
+				again = true;
+				child.kill('SIGKILL');
+				return;
+			}
+			// When the list of the picture, or of the sound, fails just once, ffmpeg goes on without it.
+			if (request.live && halves < 2 && !(input.video && input.audio.length) && /parse_playlist error|Empty segment/.test(log)) {
+				halves++;
 				again = true;
 				child.kill('SIGKILL');
 				return;
@@ -196,6 +206,11 @@ export class Streamer {
 					const duration = Number(end) - Number(start);
 					if (!data?.length || !(duration > 0) || !mine()) return;
 					latest = Date.now();
+					// Browsers choose how to play from the first segment: without sound, they'd fail when it comes.
+					if (first && request.live && input?.video && input.audio.length && silent < SILENCE && !hasSound(data)) {
+						silent += duration;
+						return;
+					}
 					began ||= latest;
 					this.segments.add(data, duration, first);
 					first = false;
@@ -232,7 +247,7 @@ export class Streamer {
 		clearInterval(timer);
 		await reading;
 		await this.#clean(prefix);
-		if (again && turn === this.#turn) return this.#open(from, turn);
+		if (again && turn === this.#turn) return this.#open(from, turn, halves);
 		return { seconds, why: reason(log) };
 	}
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Hls from 'hls.js/light';
 	import Controls from './Controls.svelte';
 	import { house, me } from './house.svelte.ts';
@@ -20,14 +21,22 @@
 
 	function load() {
 		unload();
+		let recovered = 0;
 		const address = `./s/${s!.stream}/live.m3u8?me=${me}`;
 		if (native) video.src = address;
 		else {
 			hls = new Hls({ liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 8, maxLiveSyncPlaybackRate: 1.05 });
 			hls.on(Hls.Events.ERROR, (_, error) => {
+				if (error.fatal || error.type === Hls.ErrorTypes.MEDIA_ERROR) console.warn(`player: ${error.details}${error.fatal ? ', fatal' : ''}`, error.error?.message ?? '');
 				if (!error.fatal) return;
-				if (error.type === Hls.ErrorTypes.MEDIA_ERROR) hls?.recoverMediaError();
-				else failed = true;
+				// Once in a while: an error that comes right back needs a new start.
+				if (error.type === Hls.ErrorTypes.MEDIA_ERROR && Date.now() - recovered > 10_000) {
+					recovered = Date.now();
+					hls?.recoverMediaError();
+				} else {
+					hls?.stopLoad();
+					failed = true;
+				}
 			});
 			hls.loadSource(address);
 			hls.attachMedia(video);
@@ -53,8 +62,9 @@
 	// A new channel starts right away, instead of after what was still to be shown of the one before.
 	$effect(() => {
 		void run;
-		if (ready) load();
-		else unload();
+		const on = ready;
+		// The state is another one every few seconds: only these two may start the player over.
+		untrack(() => (on ? load() : unload()));
 		return unload;
 	});
 

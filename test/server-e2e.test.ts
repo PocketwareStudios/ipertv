@@ -128,6 +128,21 @@ test('live: one connection, whatever the channel', async () => {
 	assert.ok(!mockLog.includes('TOO MANY'), 'more than one connection');
 });
 
+test('a sound that comes after the picture: the first segment has both', async () => {
+	await post('play', { id: (await find('live', 'Late sound')).id });
+	await ready('Late sound');
+	const { hasSound } = await import('../server/src/segments.ts');
+	const first = (await playlist()).match(/\d+\.ts/)![0];
+	assert.ok(hasSound(Buffer.from(await (await fetch((await folder()) + first)).arrayBuffer())), 'no sound in the first segment');
+	assert.match(await playlist(), /#EXT-X-DISCONTINUITY\n/);
+	await post('play', { id: (await find('live', 'Apart')).id }); // the list of its picture fails the first time
+	await ready('Apart');
+	assert.equal((await probe()).height, 360);
+	assert.match(mockLog, /picture\.m3u8[^]*picture\.m3u8/);
+	await post('play', { id: (await find('live', 'Raw TS')).id });
+	await ready('Raw TS');
+});
+
 test('it keeps to the clock, and to a few files', async () => {
 	const number = async () => Number((await playlist()).match(/\d+(?=\.ts)/g)!.at(-1));
 	await sleep(6000);

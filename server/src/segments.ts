@@ -6,6 +6,12 @@ export interface Segment {
 	data: Buffer;
 }
 
+/** Whether ffmpeg's MPEG-TS holds any of the sound, which comes second, after the picture. */
+export function hasSound(data: Buffer): boolean {
+	for (let at = 0; at + 188 <= data.length; at += 188) if ((data.readUInt16BE(at + 1) & 0x1fff) === 0x101) return true;
+	return false;
+}
+
 /** The last seconds of the stream, in memory, as HLS. Numbers go on from one channel to the next. */
 export class Segments {
 	#list: Segment[] = [];
@@ -48,6 +54,11 @@ export class Segments {
 	/** Seconds that can be played of the current channel. */
 	get buffered(): number {
 		return this.#replace ? 0 : this.#list.reduce((sum, s) => sum + s.duration, 0);
+	}
+
+	/** Enough to start with: two segments, as the next may come a little late, or ten seconds of long ones. */
+	get enough(): boolean {
+		return this.buffered >= Math.min(10, Math.max(3.5, 2 * Math.max(0, ...this.#list.map((s) => s.duration))) - 0.1);
 	}
 
 	get playlist(): string | undefined {
